@@ -1,8 +1,10 @@
 # Debugging tools (rescued)
 
-These tools found the hardest bugs in the four Prince of Persia ports. They were copied unchanged
-from a working session and are being moved behind `j2pk` commands (plan, Phase 4). Until then, run
-them directly. Tools marked *hard-coded* still name a Forgotten Sands path, the scratchpad or a
+These tools found the hardest bugs in the four Prince of Persia ports. They were copied from a
+working session and are being moved behind `j2pk` commands (plan, Phase 4). Until then, run them
+directly. `ref_oracle*.py` and `trace_cmp.py` now get the oracle helpers from the kit
+(`j2pk/compat.py`) instead of a game's old tools/check_engine.py; they have not been rerun since.
+`gates.py` and `treehash.py` became `j2pk verify` and `j2pk/treehash.py`. Tools marked *hard-coded* still name a Forgotten Sands path, the scratchpad or a
 local JDK path and need their arguments generalized first.
 
 | Tool | What it does | State |
@@ -23,3 +25,4 @@ local JDK path and need their arguments generalized first.
 | `gen_docs.py <repo> <json>` | Writes README, AGENTS, NATIVE_ENGINE and ROADMAP from `<id>/docs/docs.json` | generic |
 | `ppm2png.py <out> <ppm>...` | Side-by-side PNG of check-exe screenshots (Pillow) | generic |
 | `sim.py`, `sim2.py` | File similarity across repos (the survey behind the plan) | hard-coded |
+| `neutral_names.py [--check] <path>...` | Renames pop/POP_ to the kit's j2me/GAME_ names in a port's sources | generic |
