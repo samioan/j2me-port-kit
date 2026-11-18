@@ -43,19 +43,30 @@ bool decodePng(const std::uint8_t* data, std::size_t size, int& width, int& heig
         else if (kind == 0x49454e44u) break;
         pos += 12 + static_cast<std::size_t>(length);
     }
-    if (!header || width <= 0 || height <= 0 || width > 8192 || height > 8192 || interlace != 0) return false;
+    if (!header || width <= 0 || height <= 0 || width > 8192 || height > 8192 || interlace > 1) return false;
     int channels = colorType == 0 ? 1 : colorType == 2 ? 3 : colorType == 3 ? 1 : colorType == 4 ? 2 : colorType == 6 ? 4 : 0;
     if (!channels || (depth != 1 && depth != 2 && depth != 4 && depth != 8 && depth != 16)) return false;
     std::vector<std::uint8_t> raw;
     if (!inflateZlib(idat.data(), idat.size(), raw)) return false;
     std::size_t bpp = static_cast<std::size_t>(std::max(1, channels * depth / 8));
-    std::size_t stride = (static_cast<std::size_t>(width) * static_cast<std::size_t>(channels) * static_cast<std::size_t>(depth) + 7) / 8;
-    if (raw.size() < (stride + 1) * static_cast<std::size_t>(height)) return false;
-    std::vector<std::uint8_t> prev(stride, 0), cur(stride);
     argb.assign(static_cast<std::size_t>(width) * static_cast<std::size_t>(height), 0);
     alpha = colorType == 4 || colorType == 6 || !trns.empty();
-    for (int y = 0; y < height; ++y) {
-        const std::uint8_t* line = raw.data() + (stride + 1) * static_cast<std::size_t>(y);
+    // Adam7 passes (start x, start y, step x, step y); a non-interlaced image is one pass of step 1
+    static const int adam7[7][4] = {{0, 0, 8, 8}, {4, 0, 8, 8}, {0, 4, 4, 8}, {2, 0, 4, 4}, {0, 2, 2, 4}, {1, 0, 2, 2}, {0, 1, 1, 2}};
+    static const int single[1][4] = {{0, 0, 1, 1}};
+    const int (*passes)[4] = interlace ? adam7 : single;
+    const int passCount = interlace ? 7 : 1;
+    std::size_t offset = 0;
+    for (int pass = 0; pass < passCount; ++pass) {
+    const int x0 = passes[pass][0], y0 = passes[pass][1], dx = passes[pass][2], dy = passes[pass][3];
+    const int pw = width > x0 ? (width - x0 + dx - 1) / dx : 0, ph = height > y0 ? (height - y0 + dy - 1) / dy : 0;
+    if (pw == 0 || ph == 0) continue;
+    std::size_t stride = (static_cast<std::size_t>(pw) * static_cast<std::size_t>(channels) * static_cast<std::size_t>(depth) + 7) / 8;
+    if (raw.size() < offset + (stride + 1) * static_cast<std::size_t>(ph)) return false;
+    std::vector<std::uint8_t> prev(stride, 0), cur(stride);
+    for (int py = 0; py < ph; ++py) {
+        const std::uint8_t* line = raw.data() + offset + (stride + 1) * static_cast<std::size_t>(py);
+        const int y = y0 + py * dy;
         int filter = line[0];
         for (std::size_t i = 0; i < stride; ++i) {
             int a = i >= bpp ? cur[i - bpp] : 0, b = prev[i], c = i >= bpp ? prev[i - bpp] : 0, x = line[1 + i];
@@ -69,7 +80,7 @@ bool decodePng(const std::uint8_t* data, std::size_t size, int& width, int& heig
             cur[i] = static_cast<std::uint8_t>(x);
         }
         std::uint32_t* dst = argb.data() + static_cast<std::size_t>(y) * static_cast<std::size_t>(width);
-        for (int x = 0; x < width; ++x) {
+        for (int x = 0; x < pw; ++x) {
             auto sample = [&](int channel) -> int {
                 if (depth == 8) return cur[static_cast<std::size_t>(x * channels + channel)];
                 if (depth == 16) return cur[static_cast<std::size_t>((x * channels + channel) * 2)];
@@ -100,9 +111,11 @@ bool decodePng(const std::uint8_t* data, std::size_t size, int& width, int& heig
             } else {
                 px = (static_cast<std::uint32_t>(sample(3)) << 24) | (sample(0) << 16) | (sample(1) << 8) | sample(2);
             }
-            dst[x] = px;
+            dst[x0 + x * dx] = px;
         }
         prev.swap(cur);
+    }
+    offset += (stride + 1) * static_cast<std::size_t>(ph);
     }
     return true;
 }
