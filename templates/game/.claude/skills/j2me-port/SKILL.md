@@ -6,7 +6,9 @@ description: Work on this repository's J2ME-to-Windows game port (decompile fixe
 1. Run `python kit/j2pk.py status` and read `PORT_STATUS.md` (where the port stands, open TODOs).
    Do not re-derive what it records.
 2. Read only the section of `kit/docs/PLAYBOOK.md` for the current phase:
-   reference (1), oracle (2), glue (3), desktop (4), release (5).
+   reference (1), oracle (2), glue (3), desktop (4), release (5). Its references, read when the
+   phase needs them: `kit/docs/references/decompiler-artifacts.md` (compile errors, narrowing),
+   `oracle-triage.md` (a divergence), `widescreen-patterns.md` (desktop), `engines.md`, `approaches.md`.
 3. Work with the `j2pk` commands, not by reading generated sources:
    - `python kit/j2pk.py verify --stages <a,b>`: one line per gate; open a log only on failure.
    - `python kit/j2pk.py outline CLASS [--calls NAME]`, `python kit/j2pk.py bytecode CLASS METHOD`, grep.

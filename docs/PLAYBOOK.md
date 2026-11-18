@@ -33,6 +33,9 @@ CMake, glue, host headers, launcher identity, CI and release workflows, placehol
 as the `kit/` submodule. The screen size is the canvas size the game draws for (`getWidth()` in the
 decompiled canvas, or the handset's spec). Then `j2pk bootstrap`.
 
+Before starting: [references/approaches.md](references/approaches.md) (translate, hand-write, or not
+J2ME) and [references/engines.md](references/engines.md) (the closest existing port to copy from).
+
 Exit: `j2pk config` shows the port.
 
 ## 1. Reference Java
@@ -43,7 +46,8 @@ Exit: `j2pk config` shows the port.
 
 Compile errors are decompiler artifacts. `j2pk errors` groups them by method (most first);
 `j2pk method Class.name --bytecode` shows one method with its error lines marked beside the original
-bytecode. Fix each in `tools/fixes.py` with its bytecode evidence; never edit `src` or `decompiled`. The usual ones:
+bytecode. Fix each in `tools/fixes.py` with its bytecode evidence; never edit `src` or `decompiled`. The usual ones
+(each with detection and where it was first fixed: [references/decompiler-artifacts.md](references/decompiler-artifacts.md)):
 
 | Symptom | Bytecode | Fix |
 |---|---|---|
@@ -85,7 +89,8 @@ Describe the game in `port.json`'s `oracle` block (kit/oracle/EngineOracle.java 
 `tools/scenarios.py`: `SYS_PROPS` (platform, manifest values, screen) and `scenario(seed, ticks)`,
 a boot sequence to gameplay plus seeded key mashing (`kit/j2pk/script.py`).
 
-Triage of a divergence (the oracle prints the first differing tick and fields):
+Triage of a divergence (the oracle prints the first differing tick and fields; the full procedure,
+with scheduler failures and where each fix goes: [references/oracle-triage.md](references/oracle-triage.md)):
 
 1. A field differs from tick 0-1: static initializer order or values (`portClinitAll` order,
    a `PATCHES` initializer fix), or a system/app property (`SYS_PROPS`, `game_host.h`).
@@ -119,7 +124,8 @@ Desktop features are `tools/port_patches.py` (asserting text patches on a copy o
 - No field is added to the game's classes; port state lives in port classes.
 - At the original width with the original menus every helper returns the original value, so the
   oracle still compares the shipped engine (`j2pk oracle` must stay identical).
-- Widescreen: never replace the original width globally. Centre the original layout for the frame
+- Widescreen ([references/widescreen-patterns.md](references/widescreen-patterns.md): fixed phone
+  layout vs layout computed from the screen size, and the usual hard-coded sites): never replace the original width globally. Centre the original layout for the frame
   (translate the Graphics), widen only the world view: the camera centre and clamps, the visible
   rectangle actors are culled against, the tile buffer and its blits. Menus and HUD stay at the
   original width, centred; fill the sides (`PortNative.sides`).

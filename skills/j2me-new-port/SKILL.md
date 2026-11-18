@@ -8,6 +8,8 @@ Every port is a repo with the kit as the `kit/` submodule; do not copy files fro
 
 New port:
 
+0. If it is unclear whether the game should be translated at all, or which existing port it
+   resembles: `docs/references/approaches.md` and `docs/references/engines.md` in the kit.
 1. Find the canvas size the game draws for (the handset's screen; confirm later from the decompiled
    canvas's `getWidth()`/`getHeight()` use). Ask the user for title and id if unclear.
 2. Create the repo next to the kit:

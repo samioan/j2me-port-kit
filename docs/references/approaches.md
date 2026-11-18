@@ -1,0 +1,55 @@
+# Which approach for which game
+
+Three ways the existing ports were made. The default for a new J2ME game is the first.
+
+## 1. Translate with J2Cpp and check with the oracle (the kit's pipeline)
+
+Decompile, rename, fix until the reference source recompiles to the original's behaviour, translate
+it mechanically to C++, and prove the result with `j2pk oracle` tick by tick against the original
+class files.
+
+**Use it when:** the game is a J2ME JAR whose logic is in its own classes (almost always), and you
+want the original's behaviour exactly, including its bugs. It is the only approach with a
+machine-checked equivalence claim.
+
+**Cost:** fixing decompiler artifacts until the reference compiles (`decompiler-artifacts.md`), and
+an oracle description of the game (`port.json` oracle block, `tools/scenarios.py`). On the Warrior
+Within JAR, `j2pk new` to an oracle run took the template untouched except one `WIDEN`.
+
+**Used by:** the four Prince of Persia ports, Soul of Darkness.
+
+## 2. A hand-written engine
+
+Read the decompiled source as a specification and write a native engine by hand.
+
+**Use it when:** translation cannot work or is not worth it: the game is mostly data driven and the
+code is a thin interpreter over it, the JAR's code is so damaged by its optimizer that a compiling
+reference is out of reach, or several builds of one game differ enough that one clean engine is
+simpler than several translations. Expect no equivalence proof; keep a list of behaviours checked
+by hand.
+
+**Used by:** TES Travels (Oblivion, Stormhold, Dawnstar), Ratchet & Clank: Going Mobile (two builds).
+
+## 3. The older `java2cpp.py` translation
+
+A regex-level translator with a hand-written runtime, before J2Cpp. It has no oracle.
+
+**Use it for:** nothing new. God of War: Betrayal and Ratchet & Clank: Clone Home still use it;
+plan step 5b.4 asks whether to move them to J2Cpp (their decompiled Java is in the repos, so a test
+translation is cheap). Ask before doing it.
+
+## Not J2ME at all
+
+- An N-Gage game (Shadowkey) or another native binary: reverse engineer it with Ghidra; only the
+  kit's release layer (launcher, CI, release workflow, package check) applies.
+- An Android game (Dungeon Hunter 2): JADX for the Java/Kotlin side, Ghidra for native libraries;
+  release layer only.
+
+## Deciding
+
+1. Is it a JAR with its logic in its own classes? If not, approach "not J2ME" or 2.
+2. Run `j2pk new`, then `j2pk reference`. If the compile errors are a few dozen of the kinds in
+   `decompiler-artifacts.md`, continue with approach 1.
+3. If the errors are mostly one kind of optimizer damage across most methods (FS had this and still
+   went with 1 using method-scoped slot splits), estimate the repair against writing the engine; ask
+   the user before switching to 2.
