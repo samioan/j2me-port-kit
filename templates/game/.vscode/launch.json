@@ -1,0 +1,14 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "@@TITLE@@",
+      "type": "cppvsdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/@@ID@@/port/build/Debug/@@EXE@@.exe",
+      "args": ["--width", "@@WIDE_W@@"],
+      "cwd": "${workspaceFolder}",
+      "preLaunchTask": "Build Debug"
+    }
+  ]
+}

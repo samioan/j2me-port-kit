@@ -1,0 +1,256 @@
+"""j2pk new: a new port repository from a J2ME JAR, ready for `j2pk reference`.
+
+    j2pk new DIR --jar GAME.jar --id xx --title "Game Title" --screen 240x320
+             [--short GameShort] [--exe name] [--owner github-user] [--platform NokiaN73]
+             [--kit-url URL] [--no-git]
+
+Reads the JAR: its SHA-256, the manifest (MIDlet-Name, -Version, -Vendor, MIDlet-1's class), every
+class's superclass and interfaces (the canvas is the class extending Canvas/FullCanvas/GameCanvas)
+and the resource files. Renders kit/templates/game into DIR (placeholders @@KEY@@, "__ID__" in
+paths), copies the JAR to DIR/roms/, draws neutral placeholder launcher art (title text, no game
+artwork), and unless --no-git runs git init and adds this kit as the submodule kit/.
+
+What it cannot know is marked TODO in the generated files (PORT_STATUS.md lists them): the state
+field, the frame rate, the controls, the font sizes and which data files the engine really opens.
+"""
+import argparse
+import datetime
+import hashlib
+import json
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+from .config import KIT
+
+TEMPLATES = KIT / "templates" / "game"
+CANVAS_BASES = {"javax/microedition/lcdui/Canvas", "com/nokia/mid/ui/FullCanvas", "javax/microedition/lcdui/game/GameCanvas"}
+TEXT_SUFFIXES = {".json", ".md", ".txt", ".py", ".ps1", ".bat", ".h", ".cpp", ".rc", ".yml", ".java", ".map", ""}
+
+
+def class_info(data: bytes):
+    """(this, super, interfaces) of a class file, as internal names."""
+    count = struct.unpack(">H", data[8:10])[0]
+    pos, i, utf8, classes = 10, 1, {}, {}
+    while i < count:
+        tag = data[pos]
+        if tag == 1:
+            n = struct.unpack(">H", data[pos + 1:pos + 3])[0]
+            utf8[i] = data[pos + 3:pos + 3 + n].decode("utf-8", "replace")
+            pos += 3 + n
+        elif tag == 7:
+            classes[i] = struct.unpack(">H", data[pos + 1:pos + 3])[0]
+            pos += 3
+        else:
+            pos += {3: 5, 4: 5, 5: 9, 6: 9, 8: 3, 9: 5, 10: 5, 11: 5, 12: 5, 15: 4, 16: 3, 17: 5, 18: 5, 19: 3, 20: 3}[tag]
+            if tag in (5, 6):
+                i += 1
+        i += 1
+    name = lambda idx: utf8[classes[idx]] if idx else None
+    this, sup, n_if = struct.unpack(">HHH", data[pos + 2:pos + 8])
+    ifaces = [name(struct.unpack(">H", data[pos + 8 + 2 * k:pos + 10 + 2 * k])[0]) for k in range(n_if)]
+    return name(this), name(sup), ifaces
+
+
+def read_jar(path: Path):
+    data = path.read_bytes()
+    info = {"sha256": hashlib.sha256(data).hexdigest(), "manifest": {}, "classes": {}, "resources": []}
+    with zipfile.ZipFile(path) as z:
+        for entry in z.infolist():
+            if entry.is_dir():
+                continue
+            if entry.filename.upper() == "META-INF/MANIFEST.MF":
+                text = z.read(entry).decode("utf-8", "replace").replace("\r\n ", "").replace("\n ", "")
+                for line in text.splitlines():
+                    if ":" in line:
+                        k, v = line.split(":", 1)
+                        info["manifest"][k.strip()] = v.strip()
+            elif entry.filename.endswith(".class"):
+                this, sup, ifaces = class_info(z.read(entry))
+                info["classes"][this] = (sup, ifaces)
+            elif not entry.filename.upper().startswith("META-INF/"):
+                info["resources"].append(entry.filename)
+    return info
+
+
+def find_canvas(classes: dict) -> list[str]:
+    out = []
+    for name in classes:
+        c, seen = name, set()
+        while c in classes and c not in seen:
+            seen.add(c)
+            c = classes[c][0]
+        if c in CANVAS_BASES:
+            out.append(name)
+    return out
+
+
+def width_choices(w: int, h: int) -> list[tuple[int, str]]:
+    """The original width and the common aspect ratios wider than it, at the original height."""
+    out = [(w, "original")]
+    for label, ratio in (("4:3", 4 / 3), ("16:10", 16 / 10), ("16:9", 16 / 9), ("21:9", 21 / 9)):
+        x = int(round(h * ratio))
+        x += x % 2
+        if x > w + 8:
+            out.append((x, label))
+    return out
+
+
+def camel(title: str) -> str:
+    return "".join(w[:1].upper() + w[1:] for w in re.findall(r"[A-Za-z0-9]+", title))
+
+
+def render(text: str, values: dict) -> str:
+    for k, v in values.items():
+        text = text.replace(f"@@{k}@@", str(v))
+    left = re.findall(r"@@[A-Z0-9_]+@@", text)
+    if left:
+        raise SystemExit(f"template placeholder(s) without a value: {sorted(set(left))}")
+    return text
+
+
+def placeholder_art(root: Path, title: str, ico_name: str) -> None:
+    """A neutral banner (1200x896 JPEG) and icon: the title on a gradient. Replace with real art."""
+    try:
+        from PIL import Image, ImageDraw, ImageFilter, ImageFont
+    except ImportError:
+        print("Pillow is not installed: add launcher/assets/banner.jpg and the .ico yourself (pip install pillow)")
+        return
+    import random
+    rng = random.Random(title)
+    w, h = 1200, 896
+    img = Image.new("RGB", (w, h))
+    px = img.load()
+    a, b = (rng.randrange(20, 80), rng.randrange(20, 80), rng.randrange(40, 110)), (rng.randrange(0, 30),) * 3
+    for y in range(h):
+        t = y / (h - 1)
+        for x in range(w):
+            n = rng.randrange(-6, 7)
+            px[x, y] = tuple(max(0, min(255, int(a[i] * (1 - t) + b[i] * t) + n)) for i in range(3))
+    img = img.filter(ImageFilter.GaussianBlur(0.6))
+    d = ImageDraw.Draw(img)
+    try:
+        font = ImageFont.truetype("arialbd.ttf", 64)
+    except OSError:
+        font = ImageFont.load_default()
+    box = d.textbbox((0, 0), title, font=font)
+    d.text(((w - (box[2] - box[0])) // 2, h - 220), title, font=font, fill=(235, 225, 200))
+    assets = root / "launcher" / "assets"
+    assets.mkdir(parents=True, exist_ok=True)
+    img.save(assets / "banner.jpg", quality=92)
+    icon = Image.new("RGBA", (256, 256), a + (255,))
+    di = ImageDraw.Draw(icon)
+    letter = (re.findall(r"[A-Za-z0-9]", title) or ["J"])[0].upper()
+    try:
+        big = ImageFont.truetype("arialbd.ttf", 180)
+    except OSError:
+        big = ImageFont.load_default()
+    bb = di.textbbox((0, 0), letter, font=big)
+    di.text(((256 - (bb[2] - bb[0])) // 2 - bb[0], (256 - (bb[3] - bb[1])) // 2 - bb[1]), letter, font=big, fill=(235, 225, 200, 255))
+    icon.save(assets / ico_name, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+
+
+def main(_port, argv) -> int:
+    ap = argparse.ArgumentParser(prog="j2pk new", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("dir", type=Path)
+    ap.add_argument("--jar", type=Path, required=True)
+    ap.add_argument("--id", required=True, help="short lowercase id: the game folder, namespace of logs (e.g. tt)")
+    ap.add_argument("--title", required=True)
+    ap.add_argument("--screen", required=True, help="the handset's canvas size, WxH (e.g. 240x320)")
+    ap.add_argument("--short", help="launcher name / user folder (default: the title in CamelCase)")
+    ap.add_argument("--exe", help="game executable name (default: the id)")
+    ap.add_argument("--owner", default="", help="GitHub owner for the launcher's update check")
+    ap.add_argument("--platform", default="", help="microedition.platform the game expects (e.g. NokiaN73)")
+    ap.add_argument("--kit-url", help="submodule URL (default: this kit's origin, else ../j2me-port-kit)")
+    ap.add_argument("--no-git", action="store_true")
+    a = ap.parse_args(argv)
+
+    if not re.fullmatch(r"[a-z][a-z0-9_]*", a.id):
+        sys.exit("--id: lowercase letters, digits and _ (it names the game folder and C++ files)")
+    m = re.fullmatch(r"(\d+)x(\d+)", a.screen)
+    if not m:
+        sys.exit("--screen: WxH, e.g. 240x320")
+    base_w, base_h = int(m.group(1)), int(m.group(2))
+    root = a.dir.resolve()
+    if root.exists() and any(root.iterdir()):
+        sys.exit(f"{root} exists and is not empty")
+    jar = read_jar(a.jar)
+    man = jar["manifest"]
+    midlet_entry = man.get("MIDlet-1", "")
+    midlet = midlet_entry.split(",")[-1].strip().replace(".", "/") if midlet_entry else ""
+    if midlet not in jar["classes"]:
+        sys.exit(f"MIDlet-1 names {midlet!r}, which is not a class in the JAR")
+    canvases = find_canvas(jar["classes"])
+    if not canvases:
+        sys.exit("no class extends Canvas/FullCanvas/GameCanvas")
+    canvas = canvases[0]
+    package = midlet.rsplit("/", 1)[0].replace("/", ".") if "/" in midlet else ""
+    game_classes = sorted(c for c in jar["classes"] if c.rsplit("/", 1)[0].replace("/", ".") == package or ("/" not in c and not package))
+    simple = lambda c: c.rsplit("/", 1)[-1]
+    short = a.short or camel(a.title)
+    exe = a.exe or a.id
+    widths = width_choices(base_w, base_h)
+    wide = next((x for x, label in widths if label == "16:9"), widths[-1][0])
+    scale = max(1, min(4, 1000 // base_h))
+    resources = sorted(jar["resources"])
+    values = {
+        "ID": a.id, "TITLE": a.title, "SHORT": short, "SHORT_LOWER": short.lower(), "EXE": exe,
+        "JAR": a.jar.name, "SHA256": jar["sha256"],
+        "MIDLET_NAME": man.get("MIDlet-Name", ""), "MIDLET_VERSION": man.get("MIDlet-Version", ""),
+        "VENDOR": man.get("MIDlet-Vendor", ""), "PLATFORM": a.platform,
+        "MIDLET": simple(midlet), "CANVAS": simple(canvas), "PACKAGE": package,
+        "BASE_W": base_w, "BASE_H": base_h, "WIDE_W": wide,
+        "WIDTH_CHOICES": ", ".join(["0"] + [str(x) for x, _ in widths]),
+        "WIDTH_HELP": ", ".join(f"{x} = {label}" for x, label in widths) + ".",
+        "WIDTH_HELP_SHORT": ", ".join(f"{x}" for x, _ in widths) + " or auto",
+        "SCALE_CHOICES": ", ".join(str(k) for k in range(1, scale + 1)),
+        "EMIT_JSON": json.dumps([simple(c) for c in game_classes]),
+        "CLASSES_JSON": json.dumps([simple(c) for c in game_classes]),
+        "DATA_FILES": ", ".join(json.dumps(r) for r in resources[:40]),
+        "OWNER": a.owner, "REPO": root.name, "YEAR": datetime.date.today().year,
+        "DATE": datetime.date.today().isoformat(),
+        "BUILD": f"{man.get('MIDlet-Name', a.title)} {man.get('MIDlet-Version', '')}, {base_w}x{base_h}".strip(),
+    }
+
+    for src in sorted(TEMPLATES.rglob("*")):
+        if src.is_dir():
+            continue
+        rel = Path(str(src.relative_to(TEMPLATES)).replace("__ID__", a.id).replace("__SHORT_LOWER__", short.lower()))
+        if rel.name.endswith(".tmpl"):
+            rel = rel.with_name(rel.name[:-5])
+        dest = root / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if src.suffix in TEXT_SUFFIXES or src.name.endswith(".tmpl"):
+            text = render(src.read_text(encoding="utf-8"), values)
+            newline = "\r\n" if dest.suffix in (".bat", ".cmd") else "\n"
+            dest.write_text(text, encoding="utf-8", newline=newline)
+        else:
+            shutil.copyfile(src, dest)
+    (root / "roms").mkdir(exist_ok=True)
+    shutil.copyfile(a.jar, root / "roms" / a.jar.name)
+    placeholder_art(root / a.id / "port", a.title, f"{short.lower()}.ico")
+
+    if not a.no_git:
+        url = a.kit_url
+        if not url:
+            r = subprocess.run(["git", "-C", str(KIT), "remote", "get-url", "origin"], capture_output=True, text=True)
+            url = r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else "../j2me-port-kit"
+        subprocess.run(["git", "init", "-q", "-b", "master", str(root)], check=True)
+        subprocess.run(["git", "-C", str(root), "config", "core.safecrlf", "false"], check=True)
+        # A relative URL resolves against the new repo's own location; a local path also needs file transport.
+        source = str((root / url).resolve()) if url.startswith("..") else url
+        subprocess.run(["git", "-C", str(root), "-c", "protocol.file.allow=always", "submodule", "add", "-q", source, "kit"], check=True)
+        if url.startswith(".."):
+            subprocess.run(["git", "-C", str(root), "config", "-f", ".gitmodules", "submodule.kit.url", url], check=True)
+            subprocess.run(["git", "-C", str(root), "submodule", "sync", "-q"], check=True)
+
+    print(f"new port {a.id} in {root}")
+    print(f"  MIDlet {simple(midlet)}, canvas {simple(canvas)}"
+          + (f" (other canvases: {', '.join(simple(c) for c in canvases[1:])})" if len(canvases) > 1 else "")
+          + f", {len(game_classes)} classes, {len(resources)} resources")
+    print("next: cd there, then  python kit/j2pk.py bootstrap; python kit/j2pk.py reference; read PORT_STATUS.md")
+    return 0

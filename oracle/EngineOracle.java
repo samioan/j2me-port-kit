@@ -21,7 +21,8 @@ import java.util.Map;
  *   oracle.classes         fingerprint order (original names): per class its statics, and the canvas's
  *                          instance fields right after the canvas class's statics
  *   oracle.object_classes  further game classes, counted only when objects are walked (e.g. the MIDlet)
- *   oracle.midlet          the MIDlet class; oracle.canvas the game canvas (held in a MIDlet static)
+ *   oracle.midlet          the MIDlet class; oracle.canvas the game canvas (a MIDlet static, else what
+ *                          startApp set current)
  *   oracle.state           the canvas's static int state field, alternatives separated by '|'
  *   oracle.pointer         "" (keys only), "direct" or "portrait" (touches arrive as (height - y, x),
  *                          the way the native glue sends them to a portrait phone game)
@@ -206,7 +207,9 @@ public final class EngineOracle {
         startApp.invoke(midlet); // creates the canvas, starts the game thread, setCurrent
         Object canvas = null;
         for (Field f : fields(midletClass, true)) if (f.getType() == game) canvas = f.get(null);
-        if (canvas == null) throw new IllegalStateException("no static field of type " + game.getName() + " in " + midletClass.getName());
+        if (canvas == null && game.isInstance(javax.microedition.lcdui.Display.shown)) canvas = javax.microedition.lcdui.Display.shown;
+        if (canvas == null) throw new IllegalStateException("the canvas " + game.getName() + " is neither in a static field of "
+                                                            + midletClass.getName() + " nor set current by startApp");
         field(scheduler, "canvas").set(null, canvas);
         Method keyPressed = method(game, "keyPressed", int.class), keyReleased = method(game, "keyReleased", int.class);
         Method pPressed = null, pReleased = null, pDragged = null;

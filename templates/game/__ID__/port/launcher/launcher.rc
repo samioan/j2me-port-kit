@@ -1,0 +1,13 @@
+#include "launcher/resource.h"
+
+// The banner artwork, decoded at startup through WIC (kit/launcher/banner.h). j2pk new drew a
+// placeholder; replace assets/banner.jpg (1200x896) with real art that contains nothing of the game's.
+IDR_BANNER RCDATA "assets/banner.jpg"
+
+// The taskbar/Explorer icon.
+IDI_APPICON ICON "assets/@@SHORT_LOWER@@.ico"
+
+// The application manifest, as a resource: CMake's vs_link_exe wrapper breaks /MANIFESTINPUT, so
+// the linker's own manifest is off (/MANIFEST:NO) and this is the one RT_MANIFEST.
+// 1 is CREATEPROCESS_MANIFEST_RESOURCE_ID, 24 is RT_MANIFEST.
+1 24 "launcher/launcher.manifest"

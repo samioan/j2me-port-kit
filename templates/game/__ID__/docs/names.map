@@ -1,0 +1,10 @@
+# Rename map for @@TITLE@@, applied by kit/java/ChRenamer.java during `j2pk reference`.
+# Lines: class <old> <new> | field <Class.old> <new> | method <Class.old(Params)> <new>.
+# Rename only after inspecting call sites. Same-named members and return-type-only overrides are
+# renamed automatically (name_typecode, keyed by descriptor). Class renames apply to port.json's
+# emit and oracle lists by themselves; keep those lists in the JAR's names.
+
+# The MIDlet.
+# class @@MIDLET@@ GameMidlet
+# The canvas and (usually) the game thread.
+# class @@CANVAS@@ Game

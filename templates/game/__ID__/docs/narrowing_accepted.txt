@@ -1,0 +1,2 @@
+# Narrowing findings checked and accepted as equivalent to the original bytecode (j2pk narrowing).
+# One finding per line, exactly as printed; text after '  #' is the reason.

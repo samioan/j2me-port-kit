@@ -1,0 +1,21 @@
+{
+  "$comment": "The port's configuration (kit/j2pk/config.py). Class names are the JAR's; names.map renames apply.",
+  "id": "@@ID@@",
+  "title": "@@TITLE@@",
+  "build": "@@BUILD@@",
+  "jar": "@@JAR@@",
+  "sha256": "@@SHA256@@",
+  "package": "@@PACKAGE@@",
+  "exe": "@@EXE@@",
+  "launcher": "@@SHORT@@",
+  "emit": @@EMIT_JSON@@,
+  "base_width": @@BASE_W@@,
+  "wide_width": @@WIDE_W@@,
+  "oracle": {
+    "classes": @@CLASSES_JSON@@,
+    "midlet": "@@MIDLET@@",
+    "canvas": "@@CANVAS@@",
+    "state": [],
+    "threads": "services"
+  }
+}

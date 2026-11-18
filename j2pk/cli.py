@@ -1,5 +1,7 @@
 """j2pk <command> [args]   (run from a game repo; the repo is found by its port.json)
 
+  new DIR --jar J --id X --title T --screen WxH
+                            a new port repository from a JAR (anywhere; see j2pk new --help)
   bootstrap                 provision Vineflower and the MIDP API stubs (shared cache), check Java
   reference [--jar PATH]    extract, decompile, rename, apply tools/fixes.py, compile-check
   narrowing                 narrowing casts and call targets vs the original; new findings only
@@ -23,6 +25,9 @@ def main(argv=None) -> int:
         print(__doc__)
         return 0
     cmd, rest = argv[0], argv[1:]
+    if cmd == "new":
+        from . import new
+        return new.main(None, rest)
     port = config.load()
     if cmd == "bootstrap":
         from . import javatools

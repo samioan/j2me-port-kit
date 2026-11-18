@@ -137,7 +137,10 @@ int hostCanvasHeight();
 
 struct Display : Object {
     static Ref<Display> getDisplay(const Ref<Object>&) { return jnew<Display>(); }
-    void setCurrent(const Ref<Object>&) {}
+    // The last Displayable set current, for the glue (the canvas a pending repaint paints). The game's
+    // getCurrent() still returns null, as every port has always had it.
+    static inline Ref<Object> shown{};
+    void setCurrent(const Ref<Object>& d) { shown = d; }
     Ref<Object> getCurrent() { return nullptr; }
     jboolean vibrate(jint) { return false; }
     jboolean flashBacklight(jint) { return false; }
@@ -311,7 +314,7 @@ struct MIDlet : Object {
     jboolean platformRequest(const Ref<String>&) { return false; }
 };
 
-// Layer markers the patched draw code emits for render interpolation (tools/port_java/PortNative.java
+// Layer markers the patched draw code emits for render interpolation (kit/java/port/PortNative.java
 // is the compile-time stub). They only label draw calls; they never read or change game state.
 struct PortNative {
     static void layerScreen();

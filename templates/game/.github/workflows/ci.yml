@@ -1,0 +1,32 @@
+name: CI
+
+# What a machine without game data can prove: everything compiles (game, headless checker,
+# launcher), the engine starts and keeps ticking without data at @@BASE_W@@ and @@WIDE_W@@, the
+# launcher's logic passes its smoke test, and the Release package has exactly the layout the
+# launcher's updater expects.
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - name: Install Ninja
+        run: choco install ninja -y --no-progress
+      - name: Debug build and tests
+        shell: cmd
+        run: @@ID@@\port\build.bat
+      - name: Release build, tests and package
+        shell: cmd
+        run: @@ID@@\port\build_dist.bat
+      - uses: actions/upload-artifact@v4
+        with:
+          name: @@ID@@-windows
+          path: @@ID@@/port/dist/
