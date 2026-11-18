@@ -888,6 +888,9 @@ public final class J2Cpp {
     String call(JCMethodInvocation inv) {
         MethodSymbol m = (MethodSymbol) TreeInfo.symbol(inv.meth);
         String name = methodName(m);
+        // a private method is never dispatched virtually in Java (invokespecial): call the owner's,
+        // not a subclass method that happens to have the same name and parameters
+        String member = (m.flags() & Flags.PRIVATE) != 0 && generated(m.owner) ? className(m.owner) + "::" + name : name;
         List<JCTree> parts = new ArrayList<>();
         List<String> strs = new ArrayList<>();
         final String prefix;
@@ -895,18 +898,18 @@ public final class J2Cpp {
         if (m.isStatic()) {
             prefix = className(m.owner) + "::" + name;
         } else if (inv.meth instanceof JCIdent) {
-            prefix = "this->" + name;
+            prefix = "this->" + member;
         } else {
             JCExpression recv = ((JCFieldAccess) inv.meth).selected;
             if (recv instanceof JCIdent && ((JCIdent) recv).name.contentEquals("this")) {
-                prefix = "this->" + name;
+                prefix = "this->" + member;
             } else if (recv instanceof JCIdent && ((JCIdent) recv).name.contentEquals("super")) {
                 prefix = className(m.owner) + "::" + name;
             } else {
                 hasReceiver = true;
                 parts.add(recv);
                 strs.add(expr(recv));
-                prefix = "->" + name;
+                prefix = "->" + member;
             }
         }
         List<? extends Type> paramTypes = m.type.getParameterTypes();
