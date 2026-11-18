@@ -206,7 +206,8 @@ struct DrawOp {
     std::u16string text;
     Ref<Font> font;
     bool alpha;
-    bool wrap = false;          // a blit from the tile ring buffer (image is the tick's snapshot of it)
+    bool wrap = false;          // a blit from a tile ring buffer (image is the tick's snapshot of it)
+    jint wrapW = 0, wrapH = 0;  // that buffer's period
 };
 struct Layer {
     int kind;                   // 0 screen, 1 world, 2 tiles, 3 actor
@@ -220,11 +221,11 @@ struct Recording {
     std::vector<DrawOp> ops;
     std::vector<Layer> layers;
     bool valid = false;
-    Ref<Image> wrapCopy;        // the tile ring buffer as this tick first blitted from it
-    bool wrapCopied = false;
+    std::map<Image*, Ref<Image>> wrapCopies;  // each tile ring buffer as this tick first blitted from it
 };
-Image* g_wrapImage = nullptr;
-jint g_wrapW = 0, g_wrapH = 0;
+// The tile ring buffers (PortNative.tileBuffer) and their periods: a game may scroll several (parallax).
+struct WrapBuffer { Ref<Image> hold; jint w, h; };  // held, so a freed image's address is never mistaken for it
+std::map<Image*, WrapBuffer> g_wraps;
 
 struct Recorder {
     Graphics* target = nullptr;
@@ -277,23 +278,23 @@ void recordOp(const Graphics& g, OpKind kind, jint a, jint b, jint c, jint d, ji
 void recordImageOp(const Graphics& g, const Ref<Image>& image, jint sx, jint sy, jint w, jint h, jint transform, jint dx, jint dy) {
     DrawOp& op = newOp(g, OpImage);
     op.image = image;
-    if (image.get() == g_wrapImage) {
+    auto wrap = g_wraps.find(image.get());
+    if (wrap != g_wraps.end()) {
         // The game may redraw the buffer later in the same tick (a level loading as a cutscene ends):
         // replay from the contents this tick's frame was drawn from.
-        Recording& w = g_rec.work;
-        if (!w.wrapCopied) {
-            if (!w.wrapCopy || w.wrapCopy->width != image->width || w.wrapCopy->height != image->height) {
-                w.wrapCopy = jnew<Image>();
-                w.wrapCopy->width = image->width;
-                w.wrapCopy->height = image->height;
-                w.wrapCopy->mutableImage = true;
-                w.wrapCopy->hasAlpha = image->hasAlpha;
-            }
-            w.wrapCopy->pixels = image->pixels;
-            w.wrapCopied = true;
+        Ref<Image>& copy = g_rec.work.wrapCopies[image.get()];
+        if (!copy) {
+            copy = jnew<Image>();
+            copy->width = image->width;
+            copy->height = image->height;
+            copy->mutableImage = true;
+            copy->hasAlpha = image->hasAlpha;
+            copy->pixels = image->pixels;
         }
-        op.image = w.wrapCopy;
+        op.image = copy;
         op.wrap = true;
+        op.wrapW = wrap->second.w;
+        op.wrapH = wrap->second.h;
     }
     op.sx = sx; op.sy = sy; op.transform = transform;
     op.a = dx; op.b = dy; op.c = w; op.d = h; op.e = op.f = 0;
@@ -316,9 +317,7 @@ void recordTextOp(const Graphics& g, const std::u16string& text, jint x, jint y)
 } // namespace
 
 void PortNative::tileBuffer(const Ref<Image>& image, jint w, jint h) {
-    g_wrapImage = image.get();
-    g_wrapW = w;
-    g_wrapH = h;
+    if (image.p && w > 0 && h > 0) g_wraps[image.get()] = WrapBuffer{image, w, h};
 }
 void PortNative::layerScreen() { pushLayer(0, nullptr, 0, 0); }
 void PortNative::layerWorld(jint originX, jint originY) { pushLayer(1, nullptr, originX, originY); }
@@ -336,7 +335,7 @@ void recorderStart(Graphics* target) {
     g_rec.work.ops.clear();
     g_rec.work.layers.clear();
     g_rec.work.valid = false;
-    g_rec.work.wrapCopied = false;
+    g_rec.work.wrapCopies.clear();
 }
 void recorderFinish() {
     if (!g_rec.target) return;
@@ -399,8 +398,8 @@ bool recorderReplay(double alpha, Graphics& out) {
             case OpImage:
                 if (op.wrap && (dx || dy)) {
                     out.setClip(op.clipX, op.clipY, op.clipW, op.clipH);
-                    for (jint oy = -g_wrapH; oy <= g_wrapH; oy += g_wrapH)
-                        for (jint ox = -g_wrapW; ox <= g_wrapW; ox += g_wrapW)
+                    for (jint oy = -op.wrapH; oy <= op.wrapH; oy += op.wrapH)
+                        for (jint ox = -op.wrapW; ox <= op.wrapW; ox += op.wrapW)
                             out.drawRegion(op.image, op.sx, op.sy, op.c, op.d, op.transform, op.a + dx + ox, op.b + dy + oy, 0);
                 } else {
                     out.drawRegion(op.image, op.sx, op.sy, op.c, op.d, op.transform, op.a + dx, op.b + dy, 0);
