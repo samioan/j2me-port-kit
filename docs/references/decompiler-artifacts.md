@@ -140,18 +140,26 @@ clobbered the next byte, found by the oracle at save offset 805,
 [23a92e8](https://github.com/samioan/soul-of-darkness-remastered/commit/23a92e8)). `j2pk narrowing`
 lists the call-target differences; fix with `OVERLOADS` (regex, cast the argument).
 
-## Automatic since the Blood+ JAR (kit, no per-game entry)
+## Automatic (kit, no per-game entry)
 
-The first Glu Mobile JAR (an optimizer that reuses local slots and folds always-null fields)
-produced 100+ compile errors; these made it compile and match the narrowing counts with no
-hand-written fix. Each is the same program by construction.
+Found on the first Glu Mobile JAR (Blood+: an optimizer that reuses local slots and folds
+always-null fields, 100+ compile errors) and by running every JAR in `pop roms` through `j2pk new` +
+`j2pk reference`: with these, all of them (GoW: Betrayal S8000, both Ratchet & Clank builds, the
+three TES Travels games) compile with no hand-written fix. Each is the same program by construction.
 
 | Artifact | Where it is handled |
 |---|---|
-| 3. Optimizer-reused local slots | `port.json` `split_locals` (template default): `kit/java/SplitLocals.java` splits each slot into one slot per web of reaching stores before Vineflower runs |
+| 3. Optimizer-reused local slots | `port.json` `split_locals` (template default): `kit/java/PrepareClasses.java` splits each slot into one slot per web of reaching stores before Vineflower runs |
 | `null.m(...)`: a call or field access on `aconst_null` | the same pass inserts `checkcast Owner` (always succeeds on null) |
 | `new T;` ... `v.<init>(...)` ("Unable to resugar constructor") around a lazy init | `reference.resugar_constructors` |
 | a field named like a class used statically (`g.a()` read as the field `g`) | `auto_names`: the field takes its type code |
+| classes in several packages (named + default; same simple name twice) | `flat_names` + PrepareClasses `--map`: all into the default package (TES Oblivion, Stormhold, Dawnstar JARs) |
+| `int[] v = new byte[]{..}; v = new int[]{..}`: unstored arrays merged into one variable | `reference.split_dead_arrays` (God of War: Betrayal S8000 JAR) |
+| a method left as a "Couldn't be decompiled" stub (it compiles and does nothing) | `reference` fails on it; Vineflower runs with `vineflower_heap` "auto" (70% of RAM: a 26 KB GoW method split into 166 webs needed ~10 GB); if it still fails, that one method is re-prepared unsplit |
 | 9. Missing `throws` | `reference.add_throws`, from javac's errors, repeated for callers |
 | narrowing count findings (WIDEN, conditional casts, locals assigned to each other) | `j2pk narrowing --fix --write` |
-| `i2b` before `bastore` (and `i2s`/`i2c` before `sastore`/`castore`) | not counted by `j2pk narrowing`: a no-op |
+| `i2b` before `bastore` (and `i2s`/`i2c` before `sastore`/`castore`), and a narrowing of a value that already fits (`baload; i2s`, `i2b; i2b`) | not counted by `j2pk narrowing`: no-ops old compilers emit and javac does not |
+
+Left for a person, by design: an `int` passed to a `byte`/`short` parameter with no narrowing
+(the JVM allows it, Java source needs a cast); equivalent only if the value stays in range, so
+`j2pk narrowing --fix` lists it under "by hand" (accept with the range as the reason).

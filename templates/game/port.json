@@ -7,6 +7,7 @@
   "sha256": "@@SHA256@@",
   "package": "@@PACKAGE@@",
   "split_locals": true,
+  "typecode_class_prefix": "@@TYPECODE@@",
   "exe": "@@EXE@@",
   "launcher": "@@SHORT@@",
   "emit": @@EMIT_JSON@@,

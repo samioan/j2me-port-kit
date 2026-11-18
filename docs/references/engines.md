@@ -19,12 +19,16 @@ Measured with `kit/j2pk/new.py`'s `read_jar` on the JARs in the repos' `roms/` f
 | TES Travels: Oblivion | Superscape | `blt.Main` | MIDP-1.0 | 11 | `Canvas` | 112 |
 | TES Travels: Stormhold | Vir2L Studios | `ESGame` | MIDP-1.0 | 13 | `FullCanvas` (two canvases) | 62 |
 | TES Travels: Dawnstar | mob.ua | `ESGame` | MIDP-1.0 | 13 | `FullCanvas` | 6 |
+| Blood+ (Sony Ericsson X1) | Glu Mobile | `GameMIDletBLOOD` | MIDP-2.0 | 23 | `Canvas` (`n` extends `s`) | 47 |
+| God of War: Betrayal (S8000) | Glu Mobile LTD | | MIDP-1.0 | 7 | `Canvas` (`d`) | |
+| Ratchet & Clank (2004) / s40v3a | Sony Pictures | | MIDP-2.0 | 7 / 10 | `Canvas` | |
 
 ## Families
 
 | Family | Games | Recognize by | How they were ported | Copy from |
 |---|---|---|---|---|
 | Gameloft single-canvas (2003-2010) | the four Prince of Persia | vendor Gameloft; 5-13 classes in the default package (SoT: one package); one canvas doing all logic in `paint` or `run`; IGP ("get more games") resources in later builds | J2Cpp + the tick oracle, on this kit | `pop-tt-remastered` (keys, `hook` threads, widescreen kind A, PC options); `pop-fs-remastered` (touch, `services` threads, widescreen kind B, optimizer slot reuse) |
+| Glu Mobile (optimized) | Blood+, God of War: Betrayal | vendor Glu; an optimizer that reuses local slots (hundreds of webs), folds always-null fields, drops unused field stores | J2Cpp + oracle on the kit (Blood+): `split_locals`, `narrowing --fix`, no hand fixes | `blood-plus-remastered` |
 | Soul of Darkness | Soul of Darkness | its own repo; where the J2Cpp pipeline started | J2Cpp + oracle (`namespace sod` before the kit's neutral names) | `soul-of-darkness-remastered` (music levels tool, MusicDump oracle, save-writer overloads) |
 | TES Travels (three studios) | Oblivion, Stormhold, Dawnstar | vendors Superscape, Vir2L, mob.ua; MIDP-1.0; Stormhold and Dawnstar share the `ESGame` MIDlet name | hand-written C++ engines per game | `tes-travels-remastered` |
 | God of War: Betrayal | God of War: Betrayal | | older `java2cpp.py` translation and a hand-written runtime | `gow-betrayal-remastered` (plan 5b.4: whether to move it to J2Cpp + oracle) |
@@ -42,5 +46,8 @@ Measured with `kit/j2pk/new.py`'s `read_jar` on the JARs in the repos' `roms/` f
 - A MIDlet named `b` and classes named `a`-`h`: an obfuscated build; rename the main classes in
   `names.map` once you know them. Classes named like primitive codes need
   `typecode_class_prefix` (see `decompiler-artifacts.md`, 4).
+- Since the kit's automatic fixes, every JAR in `pop roms` (the TES and R&C games that were
+  hand-written engines included) reaches a compiling, narrowing-matched reference with no hand fix;
+  approach 1 is worth trying first even for those families.
 - Several threads or a `Runnable` besides the canvas: decide `threads` early
   (`oracle-triage.md`, step 4).

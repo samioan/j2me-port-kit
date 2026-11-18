@@ -26,6 +26,7 @@ from pathlib import Path
 
 from . import javatools
 OPS = ("i2b", "i2s", "i2c")
+FITS = {"i2b": ("baload", "i2b"), "i2s": ("baload", "saload", "i2b", "i2s"), "i2c": ("caload", "i2c")}
 NOOP_BEFORE = {"bastore": ("i2b", "i2s", "i2c"), "sastore": ("i2s", "i2c"), "castore": ("i2s", "i2c")}
 
 
@@ -33,6 +34,7 @@ def methods(javap: Path, classpath: Path, cls: str):
     out = subprocess.run([str(javap), "-p", "-c", "-s", "-cp", str(classpath), cls], capture_output=True, text=True, check=True).stdout
     result, name, desc = {}, None, None
     pending = prev = None
+    prev_counted = False
     for line in out.splitlines():
         m = re.match(r"^  (?:[\w.$\[\]<>, ]+ )?([\w$<>]+)\((.*)\)(?: throws .*)?;$", line)
         if m:
@@ -49,14 +51,17 @@ def methods(javap: Path, classpath: Path, cls: str):
             pending = None
             continue
         m = re.match(r"^\s+\d+: (\w+)", line)
-        if m and name and m.group(1) in OPS:
+        # a narrowing of a value that already fits (`baload; i2s`, `i2b; i2b`) is a no-op: old
+        # compilers emit it for a source cast, javac does not
+        counted = bool(m and name and m.group(1) in OPS and prev not in FITS.get(m.group(1), ()))
+        if counted:
             result[(name, desc)][m.group(1)] += 1
         # a narrowing right before an array store that keeps no more bits is a no-op (the store
         # truncates anyway); old compilers and optimizers drop it, javac emits it for a source cast
-        if m and name and prev in NOOP_BEFORE.get(m.group(1), ()):
+        if m and name and prev_counted and prev in NOOP_BEFORE.get(m.group(1), ()):
             result[(name, desc)][prev] -= 1
         if m:
-            prev = m.group(1)
+            prev, prev_counted = m.group(1), counted
         # calls into the game's own classes: an overload resolved differently shows up as a changed descriptor
         m = re.match(r"^\s+\d+: invoke\w+\s+#\d+(?:,\s*\d+)?\s+// (?:Interface)?Method ([\w$/]+\.)?\"?([\w$<>]+)\"?:(\S+)$", line)
         if m and name:
@@ -130,8 +135,11 @@ def findings(port) -> tuple[list, int]:
         elif len(parts) == 3 and parts[0] == "method":
             owner, rest = parts[1].split(".", 1)
             method_names[(owner, rest.split("(")[0], rest[rest.index("("):])] = parts[2]
-    # every original class is checked; unrenamed ones keep their name
-    for c in (game / "extracted").rglob("*.class"):
+    # every original class is checked; unrenamed ones keep their name. The classes `j2pk reference`
+    # decompiled (prepared: slots split, packages flattened; the same casts) when it saved them.
+    origin = game / "analysis" / "classes"
+    origin = origin if origin.exists() else game / "extracted"
+    for c in origin.rglob("*.class"):
         classes.setdefault(c.stem, c.stem)
     with tempfile.TemporaryDirectory(prefix="pop_narrow_") as tmp:
         build = Path(tmp)
@@ -139,7 +147,7 @@ def findings(port) -> tuple[list, int]:
         subprocess.run([str(javac), "-nowarn", "-proc:none", "-encoding", "UTF-8", "--release", "8", "-cp", cp, "-d", str(build),
                         *map(str, sorted((game / "src").rglob("*.java")))], check=True, capture_output=True)
         bad = 0
-        originals = resolve_calls(game / "extracted", javap, list(classes.keys()))
+        originals = resolve_calls(origin, javap, list(classes.keys()))
         rebuilts = resolve_calls(build, javap, list(classes.values()))
         for old, new in sorted(classes.items()):
             original = originals[old]

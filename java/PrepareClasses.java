@@ -3,21 +3,25 @@ import java.nio.file.*;
 import java.util.*;
 import org.objectweb.asm.*;
 import org.objectweb.asm.tree.*;
+import org.objectweb.asm.commons.*;
 import org.objectweb.asm.tree.analysis.*;
 
 /**
- * Splits local-variable slots that an optimizer reused for unrelated values, so the decompiler sees
- * one variable per value. For every method it computes, with ASM's data-flow analyzer, which stores
- * (and parameters) reach each load; the stores a load can see are one "web". A slot holding more than
- * one web keeps the parameter's web (or its first) and every other web moves to a fresh slot.
- * Behaviour is unchanged: a web's stores and loads only ever exchanged values with each other.
+ * Prepares a game's class files for the decompiler; every step leaves the program's behaviour
+ * unchanged, and only the decompile input changes (the oracle keeps running the original classes).
  *
- *   java -cp asm.jar;asm-tree.jar;asm-analysis.jar;. SplitLocals IN_DIR OUT_DIR [LOG]
+ *   java -cp asm*.jar;. PrepareClasses IN_DIR OUT_DIR LOG [--split] [--map NAMES]
  *
- * It also casts null receivers (see castNullReceivers). Only the decompile input changes; the oracle
- * keeps running the original class files.
+ * --map NAMES  "old new" internal names per line: moves classes (ASM's remapper rewrites every
+ *              reference). Used to put a JAR whose classes span several packages into one default
+ *              package, which Java source needs (a named package cannot see the default one).
+ * --split      splits local-variable slots an optimizer reused for unrelated values, so the
+ *              decompiler sees one variable per value: with ASM's data-flow analyzer, the stores
+ *              (and parameters) that reach each load form a "web"; a slot holding more than one web
+ *              keeps the parameter's web (or its first) and the others move to fresh slots. It also
+ *              casts null receivers (castNullReceivers).
  */
-public final class SplitLocals {
+public final class PrepareClasses {
     static final class Web { int slot, size = 1; boolean param; int first = Integer.MAX_VALUE; Web parent = this;
         Web root() { Web w = this; while (w.parent != w) w = w.parent = w.parent.parent; return w; } }
 
@@ -166,6 +170,45 @@ public final class SplitLocals {
         return casts.size();
     }
 
+    /**
+     * An optimizer that deleted the stores of unused fields leaves their values (arrays built in
+     * <clinit>) on the operand stack at a void `return`. The JVM discards them; the decompiler merges
+     * them into one variable of a wrong type. Storing each into a fresh local before the return is
+     * the same program and decompiles to one correctly typed variable per value.
+     */
+    static int storeLeftovers(String owner, MethodNode mn, StringBuilder log) throws AnalyzerException {
+        if (mn.instructions.size() == 0) return 0;
+        for (AbstractInsnNode in : mn.instructions)
+            if (in.getOpcode() == Opcodes.JSR || in.getOpcode() == Opcodes.RET) return 0;
+        Frame<BasicValue>[] frames = new Analyzer<>(new BasicInterpreter()).analyze(owner, mn);
+        int index = 0, stored = 0, next = mn.maxLocals;
+        List<AbstractInsnNode> returns = new ArrayList<>();
+        List<Frame<BasicValue>> at = new ArrayList<>();
+        for (AbstractInsnNode in : mn.instructions) {
+            Frame<BasicValue> f = frames[index++];
+            if (f != null && in.getOpcode() == Opcodes.RETURN && f.getStackSize() > 0) { returns.add(in); at.add(f); }
+        }
+        for (int r = 0; r < returns.size(); r++) {
+            Frame<BasicValue> f = at.get(r);
+            InsnList stores = new InsnList();
+            for (int i = f.getStackSize() - 1; i >= 0; i--) {
+                Type t = f.getStack(i).getType();
+                if (t == null) return 0;  // an uninitialized value: leave the method alone
+                stores.add(new VarInsnNode(t.getOpcode(Opcodes.ISTORE), next));
+                next += t.getSize();
+                stored++;
+            }
+            mn.instructions.insertBefore(returns.get(r), stores);
+        }
+        if (stored > 0) {
+            mn.maxLocals = next;
+            mn.attrs = null;
+            log.append(owner).append('.').append(mn.name).append(mn.desc).append(": ").append(stored)
+               .append(" value(s) left on the stack at return stored\n");
+        }
+        return stored;
+    }
+
     static void union(Web a, Web b) { Web ra = a.root(), rb = b.root(); if (ra != rb) rb.parent = ra; }
     static int var(AbstractInsnNode in) { return in instanceof IincInsnNode ? ((IincInsnNode) in).var : ((VarInsnNode) in).var; }
     static void setVar(AbstractInsnNode in, int v) {
@@ -173,34 +216,74 @@ public final class SplitLocals {
     }
 
     public static void main(String[] args) throws Exception {
-        Path in = Paths.get(args[0]), out = Paths.get(args[1]);
+        Path in = Paths.get(args[0]), out = Paths.get(args[1]), logPath = Paths.get(args[2]);
+        List<String> opts = Arrays.asList(args).subList(3, args.length);
+        boolean doSplit = opts.contains("--split");
+        Map<String, String> moves = new HashMap<>();
+        int mi = opts.indexOf("--map");
+        if (mi >= 0) {
+            for (String line : Files.readAllLines(Paths.get(opts.get(mi + 1)))) {
+                String[] p = line.trim().split("\\s+");
+                if (p.length == 2 && !p[0].equals(p[1])) moves.put(p[0], p[1]);
+            }
+        }
+        // --no-split FILE: "class.method(simple,param,types)" per line, methods left unsplit (their split
+        // made the decompiler fail; j2pk reference retries with them listed)
+        Set<String> unsplit = new HashSet<>();
+        int ni = opts.indexOf("--no-split");
+        if (ni >= 0) for (String line : Files.readAllLines(Paths.get(opts.get(ni + 1)))) if (!line.trim().isEmpty()) unsplit.add(line.trim());
+        Remapper remapper = new SimpleRemapper(moves);
         StringBuilder log = new StringBuilder();
         int methods = 0, webs = 0, nulls = 0;
         List<Path> files = new ArrayList<>();
         try (java.util.stream.Stream<Path> s = Files.walk(in)) { s.filter(p -> p.toString().endsWith(".class")).sorted().forEach(files::add); }
+        Map<Path, byte[]> result = new LinkedHashMap<>();
         for (Path p : files) {
-            ClassNode cn = new ClassNode();
-            new ClassReader(Files.readAllBytes(p)).accept(cn, 0);
+            byte[] bytes = Files.readAllBytes(p);
+            String name = in.relativize(p).toString().replace('\\', '/').replaceAll("\\.class$", "");
             boolean changed = false;
-            if ((cn.version & 0xFFFF) < Opcodes.V1_6) {  // StackMapTable frames would name the old slots
+            ClassNode cn = new ClassNode();
+            if (!moves.isEmpty()) {
+                new ClassReader(bytes).accept(new ClassRemapper(cn, remapper), 0);
+                changed = true;
+                if (moves.containsKey(name)) log.append("moved ").append(name).append(" -> ").append(moves.get(name)).append('\n');
+            } else {
+                new ClassReader(bytes).accept(cn, 0);
+            }
+            if (doSplit && (cn.version & 0xFFFF) < Opcodes.V1_6) {  // StackMapTable frames would name the old slots
                 for (MethodNode mn : cn.methods) {
+                    if (storeLeftovers(cn.name, mn, log) > 0) changed = true;
                     int c = castNullReceivers(cn.name, mn, log);
                     if (c > 0) { nulls += c; changed = true; }
+                    StringBuilder key = new StringBuilder(cn.name).append('.').append(mn.name).append('(');
+                    Type[] params = Type.getArgumentTypes(mn.desc);
+                    for (int a = 0; a < params.length; a++) {
+                        String t = params[a].getClassName();
+                        key.append(a > 0 ? "," : "").append(t.substring(t.lastIndexOf('.') + 1));
+                    }
+                    if (unsplit.contains(key.append(')').toString())) { log.append(key).append(": left unsplit\n"); continue; }
                     int n = split(cn.name, mn, log);
                     if (n > 0) { methods++; webs += n; changed = true; }
                 }
             }
-            Path dest = out.resolve(in.relativize(p).toString());
-            Files.createDirectories(dest.getParent());
             if (changed) {
+                if (!moves.isEmpty()) for (MethodNode mn : cn.methods) mn.attrs = null;  // StackMap names old classes
                 ClassWriter cw = new ClassWriter(0);
                 cn.accept(cw);
-                Files.write(dest, cw.toByteArray());
-            } else if (!dest.equals(p)) {
-                Files.copy(p, dest, StandardCopyOption.REPLACE_EXISTING);
+                bytes = cw.toByteArray();
             }
+            result.put(out.resolve(cn.name + ".class"), bytes);
         }
-        if (args.length > 2) Files.write(Paths.get(args[2]), log.toString().getBytes("UTF-8"));
-        System.out.println("split locals: " + webs + " web(s) in " + methods + " method(s); " + nulls + " null receiver(s) cast");
+        if (in.equals(out)) for (Path p : files) Files.delete(p);
+        for (Map.Entry<Path, byte[]> e : result.entrySet()) {
+            Files.createDirectories(e.getKey().getParent());
+            Files.write(e.getKey(), e.getValue());
+        }
+        Files.write(logPath, log.toString().getBytes("UTF-8"));
+        StringBuilder say = new StringBuilder("prepare classes:");
+        if (!moves.isEmpty()) say.append(' ').append(moves.size()).append(" class(es) moved to one package;");
+        if (doSplit) say.append(' ').append(webs).append(" web(s) split in ").append(methods).append(" method(s), ")
+                        .append(nulls).append(" null receiver(s) cast");
+        System.out.println(say);
     }
 }

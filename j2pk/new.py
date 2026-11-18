@@ -13,6 +13,7 @@ artwork), and unless --no-git runs git init and adds this kit as the submodule k
 What it cannot know is marked TODO in the generated files (PORT_STATUS.md lists them): the state
 field, the frame rate, the controls, the font sizes and which data files the engine really opens.
 """
+from .reference import flat_names
 import argparse
 import datetime
 import hashlib
@@ -230,7 +231,15 @@ def main(_port, argv) -> int:
     canvas = canvases[0]
     package = midlet.rsplit("/", 1)[0].replace("/", ".") if "/" in midlet else ""
     game_classes = sorted(c for c in jar["classes"] if c.rsplit("/", 1)[0].replace("/", ".") == package or ("/" not in c and not package))
-    simple = lambda c: c.rsplit("/", 1)[-1]
+    simple = lambda c: c.rsplit("/", 1)[-1]  # noqa: E731
+    moves = flat_names(jar["classes"])  # several packages: j2pk reference puts every class in the default one
+    if moves:
+        package = ""
+        game_classes = sorted(moves.get(c, c) for c in jar["classes"])
+        midlet, canvas = moves.get(midlet, midlet), moves.get(canvas, canvas)
+        print(f"  classes in several packages: all go to the default package ({len(moves)} moved)")
+    # classes named like primitive type codes (b, c, i...) would make the renamer's codes ambiguous
+    typecode = "L" if {simple(c) for c in game_classes} & set("bcdfijsz") else ""
     short = a.short or camel(a.title)
     exe = a.exe or a.id
     widths = width_choices(base_w, base_h)
@@ -242,7 +251,7 @@ def main(_port, argv) -> int:
         "JAR": a.jar.name, "SHA256": jar["sha256"],
         "MIDLET_NAME": man.get("MIDlet-Name", ""), "MIDLET_VERSION": man.get("MIDlet-Version", ""),
         "VENDOR": man.get("MIDlet-Vendor", ""), "PLATFORM": a.platform,
-        "MIDLET": simple(midlet), "CANVAS": simple(canvas), "PACKAGE": package,
+        "MIDLET": simple(midlet), "CANVAS": simple(canvas), "PACKAGE": package, "TYPECODE": typecode,
         "BASE_W": base_w, "BASE_H": base_h, "WIDE_W": wide,
         "WIDTH_CHOICES": ", ".join(["0"] + [str(x) for x, _ in widths]),
         "WIDTH_HELP": ", ".join(f"{x} = {label}" for x, label in widths) + ".",

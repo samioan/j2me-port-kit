@@ -22,11 +22,12 @@ PINS = {
     "asm/asm-9.7.1.jar": "8cadd43ac5eb6d09de05faecca38b917a040bb9139c7edeb4cc81c740b713281",
     "asm/asm-tree-9.7.1.jar": "9929881f59eb6b840e86d54570c77b59ce721d104e6dfd7a40978991c2d3b41f",
     "asm/asm-analysis-9.7.1.jar": "85b29371884ba31bb76edf22323c2c24e172c3267a67152eba3d1ccc2e041ef2",
+    "asm/asm-commons-9.7.1.jar": "9a579b54d292ad9be171d4313fd4739c635592c2b5ac3a459bbd1049cddec6a0",
 }
 VINEFLOWER_URL = "https://github.com/Vineflower/vineflower/releases/download/1.12.0/vineflower-1.12.0.jar"
 MAVEN_ASM = "https://repo1.maven.org/maven2/org/ow2/asm/{a}/9.7.1/{a}-9.7.1.jar"
 DOWNLOADS = {"vineflower.jar": VINEFLOWER_URL,
-             **{f"asm/{a}-9.7.1.jar": MAVEN_ASM.format(a=a) for a in ("asm", "asm-tree", "asm-analysis")}}
+             **{f"asm/{a}-9.7.1.jar": MAVEN_ASM.format(a=a) for a in ("asm", "asm-tree", "asm-analysis", "asm-commons")}}
 
 
 def cache() -> Path:
@@ -40,7 +41,7 @@ def vineflower() -> Path:
 
 
 def asm() -> list[Path]:
-    """ASM (core, tree, analysis): the bytecode library of the local-slot splitter."""
+    """ASM (core, tree, analysis, commons): the bytecode library of kit/java/PrepareClasses.java."""
     return [cache() / n for n in PINS if n.startswith("asm/")]
 
 

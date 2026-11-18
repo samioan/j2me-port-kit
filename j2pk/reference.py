@@ -14,6 +14,7 @@ tools/fixes.py of the game holds the decompiler-artifact fixes, each with its by
   apply(texts)                                   optional: further method-scoped repairs
 """
 import hashlib
+import os
 import re
 import shutil
 import subprocess
@@ -27,7 +28,7 @@ from . import javatools
 from .config import KIT, game_module
 
 RENAMER_SRC = KIT / "java" / "ChRenamer.java"
-SPLITTER_SRC = KIT / "java" / "SplitLocals.java"
+PREPARE_SRC = KIT / "java" / "PrepareClasses.java"
 
 
 def method_patch(text: str, fname: str, method: str, old: str, new: str) -> str:
@@ -53,6 +54,71 @@ def widen(text: str, fname: str, method: str, decl: str) -> str:
         sys.exit(f"widen: expected one {decl!r} in {fname} {method.strip()!r}, found {len(hits)}")
     body = re.sub(r"\b" + re.escape(decl) + r"\b", "int " + decl.split()[1], body)
     return text[:start] + body + text[end:]
+
+
+def flat_names(classes) -> dict:
+    """{internal name: new name} putting every class of a JAR whose classes span several packages
+    into the default package (Java source cannot reach the default package from a named one).
+    A simple name used twice keeps it for the default-package class (or the first); the others
+    become their path with underscores (ngame/midlet/a -> ngame_midlet_a). {} for one package."""
+    classes = sorted(classes)
+    if len({c.rsplit("/", 1)[0] if "/" in c else "" for c in classes}) < 2:
+        return {}
+    taken = {c for c in classes if "/" not in c}
+    out = {}
+    for c in sorted((c for c in classes if "/" in c), key=lambda c: (c.count("/"), c)):
+        simple = c.rsplit("/", 1)[-1]
+        new = simple if simple not in taken else c.replace("/", "_")
+        taken.add(new)
+        out[c] = new
+    return out
+
+
+def vineflower_heap(setting: str) -> str:
+    """-Xmx value: the port.json setting, or for "auto" 70% of physical memory (a ceiling the JVM
+    commits only as needed; a 26 KB optimized method split into 166 webs needed about 10 GB)."""
+    if setting != "auto":
+        return setting
+    total = 0
+    try:
+        if sys.platform == "win32":
+            import ctypes
+
+            class MemoryStatus(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                            ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                            ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                            ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                            ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+            m = MemoryStatus()
+            m.dwLength = ctypes.sizeof(MemoryStatus)
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+            total = m.ullTotalPhys
+        else:
+            total = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    except (OSError, AttributeError, ValueError):
+        total = 0
+    return f"{max(2048, int(total * 0.7) >> 20)}m" if total else "4g"
+
+
+_STUB = re.compile(r"^   (?:[\w$.\[\]<>]+ )*?([\w$]+)\(([^)]*)\) (?:throws [^{\n]*)?\{\n\s*// \$VF: Couldn't be decompiled", re.M)
+
+
+def undecompiled(text: str, cls: str) -> list:
+    """(method name, [parameter types]) of each method Vineflower left as a "Couldn't be decompiled"
+    stub, in PrepareClasses' --no-split form (simple type names; a constructor is <init>)."""
+    out = []
+    for name, params in _STUB.findall(text):
+        types = [re.sub(r"\s+", "", p.strip().rsplit(" ", 1)[0]).rsplit(".", 1)[-1] for p in params.split(",") if p.strip()]
+        out.append(("<init>" if name == cls else name, types))
+    return out
+
+
+def source_key(port, rel: Path) -> str:
+    """A source file's key in tools/fixes.py: its name in the game's package, else its path."""
+    rel = rel.as_posix()
+    pkg = port.package.replace(".", "/") + "/" if port.package else ""
+    return rel[len(pkg):] if pkg and rel.startswith(pkg) else rel
 
 
 def type_code(desc: str, class_prefix: str = "") -> str:
@@ -112,18 +178,21 @@ def auto_names(classes: Path, javap: Path, class_prefix: str = "") -> list[str]:
     # A field named like a class that its class (or a subclass) uses statically: javac reads `g.a()` as a
     # call on the field `g`, not on class `g`. The field takes its type code.
     for name in sorted(statics):
-        n, visible = name, {}
+        n, visible = name, defaultdict(list)
         while n in all_fields:
             for member, descs in all_fields[n].items():
-                visible.setdefault(member, (n, descs))
+                visible[member].append((n, descs))
             n = parents.get(n)
         for owner in sorted(statics[name]):
-            hit = visible.get(owner.rsplit("/", 1)[-1])
-            if owner != name and owner in all_fields and hit and len(hit[1]) == 1:
-                decl, (d,) = hit
-                line = f"field {decl.rsplit('/', 1)[-1]}.{owner.rsplit('/', 1)[-1]}:{d} {owner.rsplit('/', 1)[-1]}_{tc(d)}"
-                if line not in lines:
-                    lines.append(line)
+            simple_owner = owner.rsplit("/", 1)[-1]
+            if owner == name or owner not in all_fields:
+                continue
+            # every declaration along the chain: renaming the nearest uncovers the inherited one
+            for decl, descs in visible.get(simple_owner, []):
+                if len(descs) == 1:
+                    line = f"field {decl.rsplit('/', 1)[-1]}.{simple_owner}:{descs[0]} {simple_owner}_{tc(descs[0])}"
+                    if line not in lines:
+                        lines.append(line)
     # A subclass method with the parameters of an inherited one but another return type (it does not
     # override it in the bytecode; Java would require it to) is renamed the same way. And a subclass
     # method that overrides a renamed one (same name and descriptor) must take the same new name, or
@@ -227,6 +296,35 @@ _UNRESUGARED = re.compile(r"^([ \t]*)([\w.$]+(?:<[^\n;]*>)?) (\w+) = new ([\w.$]
                           r"[ \t]*\3\./\* \$VF: Unable to resugar constructor \*/<init>\(([^\n]*)\);$", re.M)
 
 
+# `int[] v = new byte[]{...}; v = new int[]{...};`: arrays an optimizer stopped storing (it deleted the
+# field store and its dup, so the last element store consumes the array). Vineflower gives them one
+# variable typed from the first. A variable only ever assigned array literals is never read: one
+# declaration per literal, each of its own type, is the same program.
+_DEAD_ARRAY = re.compile(r"^([ \t]+)(?:[\w$]+(?:\[\])+ )?(var\w+) = new ([\w$]+)((?:\[\])+)\{([^;\n]*)\};$", re.M)
+
+
+def split_dead_arrays(texts: dict) -> int:
+    total = 0
+    for name, text in texts.items():
+        members = text.split("\n   }\n")
+        for i, member in enumerate(members):
+            hits = list(_DEAD_ARRAY.finditer(member))
+            names = {m[2] for m in hits}
+            for var in names:
+                own = [m for m in hits if m[2] == var]
+                if len(re.findall(rf"\b{var}\b", member)) != len(own):
+                    continue  # read somewhere: not dead
+                if len({m[3] + m[4] for m in own}) < 2 and own[0].group(0).lstrip().startswith(own[0][3]):
+                    continue  # one type and already declared with it: compiles as is
+                for k, m in enumerate(reversed(own)):
+                    n = len(own) - 1 - k
+                    member = member[:m.start()] + f"{m[1]}{m[3]}{m[4]} {var}_{n} = new {m[3]}{m[4]}{{{m[5]}}};" + member[m.end():]
+                    total += 1
+            members[i] = member
+        texts[name] = "\n   }\n".join(members)
+    return total
+
+
 def resugar_constructors(texts: dict) -> int:
     total = 0
     for name, text in texts.items():
@@ -280,6 +378,8 @@ def add_throws(src: Path, javac_output: str) -> int:
 def apply_fixes(port, texts: dict) -> None:
     if n := resugar_constructors(texts):
         print(f"resugared {n} constructor(s) split around other statements", flush=True)
+    if n := split_dead_arrays(texts):
+        print(f"gave {n} unstored array literal(s) their own variables", flush=True)
     fx = game_module(port, "fixes")
     if fx is None:
         return
@@ -328,16 +428,42 @@ def main(port, argv) -> int:
         classes, raw, renamed, tool = tmp / "classes", tmp / "raw", tmp / "renamed", tmp / "tool"
         for d in (classes, raw, renamed, tool):
             d.mkdir()
-        for c in port.extracted.rglob("*.class"):
-            dest = classes / c.relative_to(port.extracted)
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(c, dest)
-        if port.split_locals:
-            cp = sep.join(str(j) for j in javatools.asm())
-            run([javac, "-nowarn", "-d", tool, "-cp", cp, SPLITTER_SRC])
+        moves = flat_names(c.relative_to(port.extracted).with_suffix("").as_posix() for c in port.extracted.rglob("*.class")) \
+            if port.flatten_packages else {}
+        heap = f"-Xmx{vineflower_heap(port.vineflower_heap)}"  # huge split methods run Vineflower's SSA out of memory
+        cp = sep.join(str(j) for j in javatools.asm())
+        if port.split_locals or moves:
+            run([javac, "-nowarn", "-d", tool, "-cp", cp, PREPARE_SRC])
             port.logs.mkdir(parents=True, exist_ok=True)
-            run([java, "-cp", f"{cp}{sep}{tool}", "SplitLocals", classes, classes, port.logs / "split-locals.txt"])
-        run([java, "-jar", vf, "-log=WARN", classes, raw])
+        unsplit = set()  # methods whose split made Vineflower fail (a huge method's SSA blows up): kept as is
+        while True:
+            shutil.rmtree(classes)
+            shutil.copytree(port.extracted, classes, ignore=shutil.ignore_patterns("*.png", "*.bin"))
+            for f in [p for p in classes.rglob("*") if p.is_file() and p.suffix != ".class"]:
+                f.unlink()
+            if port.split_locals or moves:
+                opts = ["--split"] if port.split_locals else []
+                if moves:
+                    (tmp / "moves.txt").write_text("".join(f"{a} {b}\n" for a, b in sorted(moves.items())), encoding="utf-8")
+                    opts += ["--map", tmp / "moves.txt"]
+                if unsplit:
+                    (tmp / "unsplit.txt").write_text("".join(m + "\n" for m in sorted(unsplit)), encoding="utf-8")
+                    opts += ["--no-split", tmp / "unsplit.txt"]
+                run([java, "-cp", f"{cp}{sep}{tool}", "PrepareClasses", classes, classes, port.logs / "prepare-classes.txt", *opts])
+            shutil.rmtree(raw)
+            raw.mkdir()
+            run([java, heap, "-jar", vf, "-log=WARN", classes, raw])
+            failing = {f"{p.relative_to(raw).with_suffix('').as_posix()}.{name}({','.join(params)})"
+                       for p in raw.rglob("*.java") for name, params in undecompiled(p.read_text(encoding="utf-8"), p.stem)}
+            if not port.split_locals or not failing - unsplit:
+                break
+            print(f"decompile failed after splitting; keeping {len(failing - unsplit)} method(s) unsplit: "
+                  + ", ".join(sorted(failing - unsplit)), flush=True)
+            unsplit |= failing
+        # the classes the sources were made from: j2pk narrowing compares against these
+        prepared = port.analysis / "classes"
+        shutil.rmtree(prepared, ignore_errors=True)
+        shutil.copytree(classes, prepared)
         run([javac, "-d", tool, "-cp", vf, RENAMER_SRC])
         merged = tmp / "names.map"
         auto = auto_names(classes, javap, port.typecode_class_prefix)
@@ -346,21 +472,30 @@ def main(port, argv) -> int:
             print(f"renamed {len(auto)} same-named members by type", flush=True)
         port.analysis.mkdir(exist_ok=True)
         (port.analysis / "names.merged.map").write_text(merged.read_text(encoding="utf-8"), encoding="utf-8")
-        run([java, f"-Dch.map={merged}", "-cp", f"{vf}{sep}{tool}",
+        run([java, heap, f"-Dch.map={merged}", "-cp", f"{vf}{sep}{tool}",
              "org.jetbrains.java.decompiler.main.decompiler.ConsoleDecompiler",
              "-log=WARN", "-ren=1", "-urc=ChRenamer", *port.vineflower_opts, classes, renamed])
         for sub, source in (("decompiled", raw), ("src", renamed)):
             out = port.game / sub
             out.mkdir(exist_ok=True)
-            texts = {p.name: p.read_text(encoding="utf-8") for p in sorted(source.rglob("*.java"))}
+            texts = {source_key(port, p.relative_to(source)): p.read_text(encoding="utf-8") for p in sorted(source.rglob("*.java"))}
             if not texts:
                 sys.exit("Vineflower produced no sources")
+            failed = [f"{n}: {m[0]} ({m[1]})" for n, t in texts.items()
+                      for m in re.findall(r"^   ([^\n]*\(.*\)) (?:throws [^{\n]*)?\{\n\s*// \$VF: Couldn't be decompiled\n[^\n]*\n\s*// ([^\n]*)", t, re.M)]
+            if failed:
+                for f in failed:
+                    print(f"  not decompiled: {f}")
+                sys.exit(f"Vineflower could not decompile {len(failed)} method(s); the stubs compile but do nothing. "
+                         f"An OutOfMemoryError: raise port.json vineflower_heap (now {port.vineflower_heap}).")
             if sub == "src":
                 apply_fixes(port, texts)
             for old in out.rglob("*.java"):
                 old.unlink()
             for name, text in texts.items():
-                (out / name).write_text(text, encoding="utf-8", newline="\n")
+                dest = out / (port.package.replace(".", "/") + "/" + name if port.package and "/" not in name else name)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_text(text, encoding="utf-8", newline="\n")
             print(f"wrote {len(texts)} files -> {out.relative_to(port.root)}", flush=True)
         build = tmp / "build"
         build.mkdir()

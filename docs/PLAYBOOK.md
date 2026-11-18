@@ -47,12 +47,23 @@ Exit: `j2pk config` shows the port.
 Automatic on every run (no per-game entry; each is the same program by construction):
 
 - `port.json` `"split_locals": true` (the template default; off for ports made before it): before
-  decompiling, `kit/java/SplitLocals.java` gives every value that shares a local slot with an
+  decompiling, `kit/java/PrepareClasses.java` gives every value that shares a local slot with an
   unrelated one its own slot (reaching definitions, ASM), and casts null receivers
   (`aconst_null; invokevirtual`) to the member's owner. Optimizer slot reuse otherwise shows up as
-  dozens of type errors in one method. Log: `<id>/analysis/logs/split-locals.txt`.
+  dozens of type errors in one method. Log: `<id>/analysis/logs/prepare-classes.txt`.
+- a JAR whose classes span several packages (`blt.Main` beside default-package classes, or
+  `ngame/midlet/a` beside `a`): every class moves to the default package (`flatten_packages`, on by
+  default; a clashing name becomes `ngame_midlet_a`). Java source cannot reach the default package
+  from a named one. `j2pk new` sets `package` to `""` for such JARs. The prepared classes are kept in
+  `<id>/analysis/classes`; `j2pk narrowing` compares against them.
+- `typecode_class_prefix` is set to `"L"` by `j2pk new` when a class is named like a type code.
+- a method Vineflower leaves as a "Couldn't be decompiled" stub fails `reference` (the stub would
+  compile and do nothing). Vineflower's heap is `vineflower_heap` ("auto": 70% of RAM); if a split
+  method still fails, it is re-prepared unsplit and decompiled again.
+- array literals an optimizer stopped storing (`int[] v = new byte[]{...}`) get one variable each;
 - a constructor Vineflower could not resugar around a lazy init is put back together;
-- a field named like a class its code uses statically (`g.a()` vs the field `g`) takes its type code;
+- a field named like a class its code uses statically (`g.a()` vs the field `g`) takes its type code,
+  along the whole inheritance chain;
 - `throws` is added where javac reports an unreported checked exception (and to callers, repeatedly).
 
 Compile errors are decompiler artifacts. `j2pk errors` groups them by method (most first);
