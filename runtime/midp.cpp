@@ -1292,6 +1292,14 @@ void RecordStore::deleteRecordStore(const Ref<String>& name) {
     while (!n.empty() && n[0] == '/') n.erase(0, 1);
     if (!hostDeleteSave(n)) throwJava("javax.microedition.rms.RecordStoreNotFoundException", n);
 }
+Arr<Ref<String>> RecordStore::listRecordStores() {
+    std::vector<std::string> names = hostListSaves();
+    if (names.empty()) return Arr<Ref<String>>();
+    std::sort(names.begin(), names.end());
+    Arr<Ref<String>> out = Arr<Ref<String>>::make(static_cast<jint>(names.size()));
+    for (std::size_t i = 0; i < names.size(); ++i) out[static_cast<jint>(i)] = jstr(names[i]);
+    return out;
+}
 void RecordStore::persist() {
     std::vector<std::uint8_t> out = {'P', 'R', 'M', 'S', 1};
     auto put = [&](std::uint32_t v) { for (int s = 24; s >= 0; s -= 8) out.push_back(static_cast<std::uint8_t>(v >> s)); };

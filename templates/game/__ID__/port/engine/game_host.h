@@ -25,6 +25,13 @@ constexpr const char* kSaveRecord = "save";                       // TODO: the r
 constexpr const char* kMidletVersion = "@@MIDLET_VERSION@@";
 constexpr const char* kMidletName = "@@MIDLET_NAME@@";
 constexpr const char* kPlatform = "@@PLATFORM@@";                  // TODO: microedition.platform, if the game reads it
+// The JAR's manifest: what MIDlet.getAppProperty returns, null for other keys (tools/scenarios.py
+// gives the oracle the same table).
+inline const char* appProperty(const std::string& key) {
+    static const char* const kManifest[][2] = {@@MANIFEST_CPP@@};
+    for (const auto& kv : kManifest) if (key == kv[0]) return kv[1];
+    return nullptr;
+}
 
 // Display. TODO: kNativeFps = 1000 / the game's frame time (its run() loop's sleep or yield target).
 constexpr int kNativeFps = 15;

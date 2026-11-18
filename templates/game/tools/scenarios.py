@@ -7,8 +7,10 @@ import random
 
 from j2pk.script import DOWN, FIRE, LEFT, NUM, RIGHT, SOFT_L, SOFT_R, UP, mash, tap
 
-SYS_PROPS = {"oracle.sys.microedition.platform": "@@PLATFORM@@", "oracle.prop.MIDlet-Version": "@@MIDLET_VERSION@@",
-             "oracle.prop.MIDlet-Name": "@@MIDLET_NAME@@", "oracle.width": "@@BASE_W@@", "oracle.height": "@@BASE_H@@"}
+# The JAR's manifest, as game_host.h's appProperty table (keep the two the same).
+MANIFEST = @@MANIFEST_PY@@
+SYS_PROPS = {"oracle.sys.microedition.platform": "@@PLATFORM@@", **{"oracle.prop." + k: v for k, v in MANIFEST.items()},
+             "oracle.width": "@@BASE_W@@", "oracle.height": "@@BASE_H@@"}
 
 
 def boot(events, start):

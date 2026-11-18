@@ -24,6 +24,13 @@ public class RecordStore {
     public static void deleteRecordStore(String name) throws RecordStoreException {
         if (STORES.remove(name.startsWith("/") ? name.substring(1) : name) == null) throw new RecordStoreNotFoundException(name);
     }
+    /** The store names, sorted like the native runtime's; null when there are none (MIDP). */
+    public static String[] listRecordStores() {
+        if (STORES.isEmpty()) return null;
+        String[] names = STORES.keySet().toArray(new String[0]);
+        java.util.Arrays.sort(names);
+        return names;
+    }
     int index(int id) throws InvalidRecordIDException {
         for (int i = 0; i < ids.size(); i++) if (ids.get(i)[0] == id) return i;
         throw new InvalidRecordIDException(Integer.toString(id));

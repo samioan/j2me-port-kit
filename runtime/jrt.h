@@ -253,6 +253,13 @@ struct String : Object {
     jint indexOf(jint ch);
     jint indexOf(jint ch, jint from);
     jint lastIndexOf(jint ch);
+    jint lastIndexOf(jint ch, jint from);
+    static Ref<String> valueOf(jint v);
+    static Ref<String> valueOf(jlong v);
+    static Ref<String> valueOf(jchar v);
+    static Ref<String> valueOf(jboolean v);
+    static Ref<String> valueOf(const Arr<jchar>& chars);
+    template<class T> static Ref<String> valueOf(const Ref<T>& v);
     Ref<String> replace(jchar from, jchar to);
     Ref<String> trim();
     Ref<String> toUpperCase();
@@ -284,6 +291,7 @@ template<class T> inline Ref<String> jstr(const Ref<T>& v) {
     if (!v.p) return jstr(u"null");
     return static_cast<Object*>(v.p)->toString();
 }
+template<class T> inline Ref<String> String::valueOf(const Ref<T>& v) { return jstr(v); }
 
 struct StringBuffer : Object {
     std::u16string s;

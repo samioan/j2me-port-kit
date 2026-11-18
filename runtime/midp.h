@@ -278,6 +278,7 @@ struct RecordStore : Object {
     jint nextId = 1;
     static Ref<RecordStore> openRecordStore(const Ref<String>& name, jboolean create);
     static void deleteRecordStore(const Ref<String>& name);
+    static Arr<Ref<String>> listRecordStores();  // null when there are none, as in MIDP
     jint getNumRecords() { return static_cast<jint>(records.size()); }
     jint getNextRecordID() { return nextId; }
     jint getSize();
@@ -349,6 +350,7 @@ void hostSettingsClosed();
 bool hostLoadSave(const std::string& name, std::vector<std::uint8_t>& out);
 bool hostStoreSave(const std::string& name, const std::vector<std::uint8_t>& data);
 bool hostDeleteSave(const std::string& name);
+std::vector<std::string> hostListSaves();  // the record store names that exist
 void hostAudioStart(const std::vector<std::uint8_t>& data, int kind, int loops, int gain);
 void hostAudioStop();
 bool hostAudioPlaying();

@@ -251,7 +251,7 @@ public final class J2Cpp {
                     h.append("   ").append(c.name).append('(').append(params(m)).append(");\n");
                 } else {
                     h.append("   ").append(m.sym.isStatic() ? "static " : "virtual ").append(type(m.sym.getReturnType())).append(' ')
-                        .append(methodName(m.sym)).append('(').append(params(m)).append(");\n");
+                        .append(methodName(m.sym)).append('(').append(params(m)).append(m.body == null ? ") = 0;\n" : ");\n");
                 }
             }
             if (!hasCtor) h.append("   ").append(c.name).append("();\n");
@@ -305,19 +305,28 @@ public final class J2Cpp {
         for (JCTree d : c.defs) {
             if (!(d instanceof JCMethodDecl)) continue;
             JCMethodDecl m = (JCMethodDecl) d;
+            if (m.body == null) continue;  // abstract: pure virtual in the header
             tmpCounter = 0;
             if (m.name.contentEquals("<init>")) {
                 hasCtor = true;
-                line(c.name + "::" + c.name + "(" + params(m) + ") {");
-                indent++;
                 boolean chained = false;
+                String init = "";
                 for (JCStatement s : m.body.stats) {
                     if (isSuperOrThisCall(s)) {
-                        if (TreeInfo.name(((JCMethodInvocation) ((JCExpressionStatement) s).expr).meth).contentEquals("this"))
+                        JCMethodInvocation call = (JCMethodInvocation) ((JCExpressionStatement) s).expr;
+                        if (TreeInfo.name(call.meth).contentEquals("this"))
                             throw new IllegalStateException("this(...) constructor chaining is not supported");
                         chained = true;
+                        // super(args): a base-class initializer (args can only use the parameters)
+                        if (!call.args.isEmpty()) {
+                            List<String> as = new ArrayList<>();
+                            for (JCExpression a : call.args) as.add(expr(a));
+                            init = " : " + className(TreeInfo.symbol(call.meth).owner) + "(" + String.join(", ", as) + ")";
+                        }
                     }
                 }
+                line(c.name + "::" + c.name + "(" + params(m) + ")" + init + " {");
+                indent++;
                 for (JCVariableDecl v : instanceInits) line("this->" + safe(v.name.toString()) + " = " + initExpr(v.init, v.sym.type) + ";");
                 for (JCStatement s : m.body.stats) if (!isSuperOrThisCall(s)) stmt(s);
                 indent--;

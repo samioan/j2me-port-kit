@@ -57,6 +57,20 @@ def class_info(data: bytes):
     return name(this), name(sup), ifaces
 
 
+def c_string(text: str) -> str:
+    """A C++ narrow string literal holding text as UTF-8."""
+    out = []
+    for b in text.encode("utf-8"):
+        c = chr(b)
+        if c in '"\\':
+            out.append("\\" + c)
+        elif 32 <= b < 127:
+            out.append(c)
+        else:
+            out.append(f'\\x{b:02x}""')  # "" ends the hex escape before the next character
+    return '"' + "".join(out) + '"'
+
+
 def read_jar(path: Path):
     data = path.read_bytes()
     info = {"sha256": hashlib.sha256(data).hexdigest(), "manifest": {}, "classes": {}, "resources": []}
@@ -252,6 +266,8 @@ def main(_port, argv) -> int:
         "MIDLET_NAME": man.get("MIDlet-Name", ""), "MIDLET_VERSION": man.get("MIDlet-Version", ""),
         "VENDOR": man.get("MIDlet-Vendor", ""), "PLATFORM": a.platform,
         "MIDLET": simple(midlet), "CANVAS": simple(canvas), "PACKAGE": package, "TYPECODE": typecode,
+        "MANIFEST_CPP": ", ".join(f"{{{c_string(k)}, {c_string(v)}}}" for k, v in man.items()),
+        "MANIFEST_PY": json.dumps(man, ensure_ascii=False),
         "BASE_W": base_w, "BASE_H": base_h, "WIDE_W": wide,
         "WIDTH_CHOICES": ", ".join(["0"] + [str(x) for x, _ in widths]),
         "WIDTH_HELP": ", ".join(f"{x} = {label}" for x, label in widths) + ".",

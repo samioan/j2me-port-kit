@@ -382,7 +382,7 @@ bool hostReadResource(const std::string& name, std::vector<std::uint8_t>& out) {
 }
 void hostLog(const std::string& line) {
     if (g_log.size() < 2000) g_log.push_back(line);
-    OutputDebugStringA(("[pop] " + line + "\n").c_str());
+    OutputDebugStringA(("[j2me] " + line + "\n").c_str());
 }
 bool hostLoadSave(const std::string& name, std::vector<std::uint8_t>& out) { return readFile(g_saveDir + L"\\" + widen(name), out); }
 bool hostStoreSave(const std::string& name, const std::vector<std::uint8_t>& data) {
@@ -390,11 +390,25 @@ bool hostStoreSave(const std::string& name, const std::vector<std::uint8_t>& dat
 }
 void hostAudioStart(const std::vector<std::uint8_t>& data, int kind, int loops, int) { g_music.start(data, kind, loops); }
 bool hostDeleteSave(const std::string& name) { return DeleteFileW((g_saveDir + L"\\" + widen(name)).c_str()) != 0; }
+// The record stores in the save folder: the files the runtime wrote (they start with "PRMS"), not
+// settings.ini or the data folder.
+std::vector<std::string> hostListSaves() {
+    std::vector<std::string> out;
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((g_saveDir + L"\\*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return out;
+    do {
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        std::vector<std::uint8_t> bytes;
+        if (readFile(g_saveDir + L"\\" + fd.cFileName, bytes) && bytes.size() >= 4 && std::memcmp(bytes.data(), "PRMS", 4) == 0)
+            out.push_back(narrow(fd.cFileName));
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    return out;
+}
 std::string hostAppProperty(const std::string& key) {
-    if (key == "MIDlet-Version") return j2mehost::kMidletVersion;
-    if (key == "MIDlet-Name") return j2mehost::kMidletName;
-    if (key == "MIDlet-Vendor") return "Gameloft SA";
-    return "";
+    const char* v = j2mehost::appProperty(key);  // the game's manifest (game_host.h)
+    return v ? v : "";
 }
 std::string hostSystemProperty(const std::string& key) {
     if (key == "microedition.platform") return j2mehost::kPlatform;

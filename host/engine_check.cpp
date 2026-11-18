@@ -81,7 +81,15 @@ bool hostStoreSave(const std::string& name, const std::vector<std::uint8_t>& dat
 // The oracle's Player stays "started" until stopped; mirror that so both sides take the same branches.
 void hostAudioStart(const std::vector<std::uint8_t>&, int, int, int) { g_audio = true; }
 bool hostDeleteSave(const std::string& name) { return g_saves.erase(name) > 0; }
-std::string hostAppProperty(const std::string& key) { return key == "MIDlet-Version" ? j2mehost::kMidletVersion : ""; }
+std::vector<std::string> hostListSaves() {
+    std::vector<std::string> out;
+    for (const auto& kv : g_saves) out.push_back(kv.first);
+    return out;
+}
+std::string hostAppProperty(const std::string& key) {
+    const char* v = j2mehost::appProperty(key);  // the game's manifest (game_host.h), as the oracle's SYS_PROPS
+    return v ? v : "";
+}
 std::string hostSystemProperty(const std::string& key) { return key == "microedition.platform" ? j2mehost::kPlatform : ""; }
 void hostAudioStop() { g_audio = false; }
 bool hostAudioPlaying() { return g_audio; }

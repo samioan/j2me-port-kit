@@ -87,9 +87,19 @@ jint String::indexOf(jint ch, jint from) {
     for (jint i = from; i < length(); ++i) if (s[static_cast<std::size_t>(i)] == static_cast<char16_t>(ch)) return i;
     return -1;
 }
-jint String::lastIndexOf(jint ch) {
-    for (jint i = length() - 1; i >= 0; --i) if (s[static_cast<std::size_t>(i)] == static_cast<char16_t>(ch)) return i;
+jint String::lastIndexOf(jint ch) { return lastIndexOf(ch, length() - 1); }
+jint String::lastIndexOf(jint ch, jint from) {
+    if (from >= length()) from = length() - 1;
+    for (jint i = from; i >= 0; --i) if (s[static_cast<std::size_t>(i)] == static_cast<char16_t>(ch)) return i;
     return -1;
+}
+Ref<String> String::valueOf(jint v) { return jstr(v); }
+Ref<String> String::valueOf(jlong v) { return jstr(v); }
+Ref<String> String::valueOf(jchar v) { return jstr(v); }
+Ref<String> String::valueOf(jboolean v) { return jstr(v); }
+Ref<String> String::valueOf(const Arr<jchar>& chars) {
+    if (!chars.p) throwNullPointer();
+    return jnew<String>(chars);
 }
 Ref<String> String::replace(jchar from, jchar to) {
     std::u16string r = s;
