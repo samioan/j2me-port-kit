@@ -13,6 +13,8 @@
 #include <string>
 #include <vector>
 
+namespace j2me { extern std::FILE* g_callTrace; }  // runtime/jrt.h: J2ME_CALL writes here when open
+
 #ifdef _WIN32
 #include <windows.h>
 #include <dbghelp.h>
@@ -114,9 +116,9 @@ static void writePpm(const std::string& path) {
 }
 
 int main(int argc, char** argv) {
-    int ticks = 100, dumpTick = -1, width = gameapi::kBaseWidth;
+    int ticks = 100, dumpTick = -1, callsTick = -1, width = gameapi::kBaseWidth;
     long long seed = 12345;
-    std::string script, trace, dumpPath, fontsPath;
+    std::string script, trace, dumpPath, fontsPath, callsPath;
     std::multimap<int, std::string> shots;
     bool describe = false, interpolation = false, verifyReplay = false, optionsMenu = false;
     std::multimap<int, std::string> midShots;
@@ -131,6 +133,7 @@ int main(int argc, char** argv) {
         else if (a == "--trace") trace = next();
         else if (a == "--width") width = std::atoi(next().c_str());
         else if (a == "--dump") { dumpTick = std::atoi(next().c_str()); dumpPath = next(); }
+        else if (a == "--calls") { callsTick = std::atoi(next().c_str()); callsPath = next(); }
         else if (a == "--shot") { int t = std::atoi(next().c_str()); shots.emplace(t, next()); }
         else if (a == "--save-in") g_saveIn = next();
         else if (a == "--save-out") g_saveOut = next();
@@ -178,12 +181,14 @@ int main(int argc, char** argv) {
     std::ofstream traceOut;
     if (!trace.empty()) traceOut.open(trace, std::ios::binary);
     for (int t = 0; t < ticks && !gameapi::finished(); ++t) {
+        if (t == callsTick) j2me::g_callTrace = std::fopen(callsPath.c_str(), "wb");
         auto range = events.equal_range(t);
         for (auto it = range.first; it != range.second; ++it) {
             if (it->second.first) gameapi::keyPressed(it->second.second);
             else gameapi::keyReleased(it->second.second);
         }
         gameapi::tick();
+        if (t == callsTick && j2me::g_callTrace) { std::fclose(j2me::g_callTrace); j2me::g_callTrace = nullptr; }
         if (traceOut.is_open()) traceOut << t << ' ' << gameapi::stateHash() << ' ' << gameapi::gameState() << '\n';
         if (t == dumpTick) {
             std::vector<std::string> lines;

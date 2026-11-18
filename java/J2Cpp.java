@@ -184,6 +184,28 @@ public final class J2Cpp {
         return t != null && t.getTag() == TypeTag.CLASS && t.tsym.getQualifiedName().contentEquals("java.lang.String");
     }
 
+    /** The JVM descriptor of a (method) type, erased: "(I[BLj;)V", as JDI prints it for j2pk bisect. */
+    static String jvmDesc(Type t) {
+        if (t instanceof Type.MethodType) {
+            StringBuilder sb = new StringBuilder("(");
+            for (Type p : t.getParameterTypes()) sb.append(jvmDesc(p));
+            return sb.append(')').append(jvmDesc(t.getReturnType())).toString();
+        }
+        switch (t.getTag()) {
+            case BYTE: return "B";
+            case CHAR: return "C";
+            case SHORT: return "S";
+            case INT: return "I";
+            case LONG: return "J";
+            case FLOAT: return "F";
+            case DOUBLE: return "D";
+            case BOOLEAN: return "Z";
+            case VOID: return "V";
+            case ARRAY: return "[" + jvmDesc(((Type.ArrayType) t).elemtype);
+            default: return "L" + t.tsym.flatName().toString().replace('.', '/') + ";";
+        }
+    }
+
     String type(Type t) {
         switch (t.getTag()) {
             case INT: return "jint";
@@ -334,6 +356,7 @@ public final class J2Cpp {
             } else {
                 line(type(m.sym.getReturnType()) + " " + c.name + "::" + methodName(m.sym) + "(" + params(m) + ") {");
                 indent++;
+                line("J2ME_CALL(\"" + c.name + "." + m.name + jvmDesc(m.sym.type) + "\");");
                 // Java keeps the receiver alive for the whole call even if the last stored reference is cleared.
                 if (!m.sym.isStatic()) line("Ref<" + c.name + "> _self(this);");
                 for (JCStatement s : m.body.stats) stmt(s);

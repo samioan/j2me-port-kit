@@ -5,6 +5,7 @@
 
 namespace j2me {
 
+std::FILE* g_callTrace = nullptr;
 void (*g_throwHook)(const char* kind) = nullptr;
 
 void throwJava(const char* kind, const std::string& message) {

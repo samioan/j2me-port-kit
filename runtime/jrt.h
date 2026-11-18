@@ -3,6 +3,7 @@
 #pragma once
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <initializer_list>
 #include <string>
@@ -11,6 +12,11 @@
 #include <vector>
 
 namespace j2me {
+
+// Method-entry trace for j2pk bisect: J2Cpp puts J2ME_CALL("Class.name(desc)ret") at the top of every
+// translated method; the checker's --calls TICK FILE opens g_callTrace for one tick.
+extern std::FILE* g_callTrace;
+#define J2ME_CALL(sig) do { if (::j2me::g_callTrace) { std::fputs(sig "\n", ::j2me::g_callTrace); } } while (0)
 
 typedef std::int32_t jint;
 typedef std::int64_t jlong;

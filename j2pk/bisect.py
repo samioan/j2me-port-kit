@@ -47,6 +47,42 @@ def name_maps(port):
     return cmap, mrev
 
 
+def native_calls(port, java, javac, tt, t, jvm_args, oracle_args, script, seed, tick, pkg) -> int:
+    """A translation bug: the reference source's method entries during the tick (JDI) against the
+    native engine's (J2Cpp's J2ME_CALL lines, the checker's --calls), both in the source's names.
+    Constructors and static initializers are left out: C++ runs a base constructor before the
+    derived one's entry and initializes classes at other times than the JVM."""
+    subprocess.run([str(javac), "-nowarn", "-d", str(tt), str(KIT / "oracle" / "TickTrace.java")], check=True)
+    ref_out, nat_out = t / "reference.trace", t / "native.trace"
+    classes = sorted({p.stem for p in port.src.rglob("*.java")})
+    filters = ",".join(pkg + c for c in classes)
+    opts = [x.replace(" ", "_") for x in jvm_args("reference")]
+    r = subprocess.run([str(java), "-cp", str(tt), "TickTrace", str(tick), str(ref_out), filters, "--", *opts,
+                        *oracle_args("reference", t / "reference.txt")], capture_output=True, text=True, timeout=1800)
+    if not ref_out.exists():
+        print(f"reference: no calls traced (TickTrace exit {r.returncode}): {r.stderr.strip()[-300:]}")
+        return 2
+    subprocess.run([str(port.checker), "--data", str(port.extracted), "--ticks", str(tick + 1), "--seed", str(seed),
+                    "--script", str(script), "--calls", str(tick), str(nat_out), "--quiet"], check=True)
+    keep = lambda lines: [l[len(pkg):] if l.startswith(pkg) else l for l in lines  # noqa: E731
+                          if l and ".<init>(" not in l and ".<clinit>(" not in l]
+    x = keep(ref_out.read_text().splitlines())
+    y = keep(nat_out.read_text().splitlines()) if nat_out.exists() else []
+    (port.analysis / f"bisect-calls-reference-{seed}.txt").write_text("\n".join(x) + "\n")
+    (port.analysis / f"bisect-calls-native-{seed}.txt").write_text("\n".join(y) + "\n")
+    i = first_diff(x, y)
+    print(f"tick {tick}: {len(x)} calls in the reference source, {len(y)} in the native engine (source names)")
+    if i is None:
+        print("identical call sequences: the difference is inside a method (compare its C++ in gen/ with the source)")
+        return 1
+    print(f"first different call: #{i}  (reference | native)")
+    for k in range(max(0, i - 8), min(max(len(x), len(y)), i + 4)):
+        p = x[k] if k < len(x) else ""
+        q = y[k] if k < len(y) else ""
+        print(f"{'>' if k == i else ' '} {k:6d} {p:48s} | {q}")
+    return 1
+
+
 def main(port, argv) -> int:
     sc = game_module(port, "scenarios")
     if sc is None:
@@ -130,7 +166,9 @@ def main(port, argv) -> int:
             if d1 is None:
                 print("verdict: " + ("translation or glue bug: the decompiled source behaves like the original"
                                      if d2 is not None else "no divergence"))
-                return 0 if d2 is None else 1
+                if d2 is None or a.no_trace:
+                    return 0 if d2 is None else 1
+                return native_calls(port, java, javac, tt, t, jvm_args, oracle_args, script, a.seed, d2, pkg)
             print("verdict: decompile bug: the recompiled source differs from the JAR (tools/fixes.py)")
             tick = d1
         if a.no_trace:
