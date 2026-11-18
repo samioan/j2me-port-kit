@@ -14,6 +14,11 @@ Working rules that keep sessions short:
 - Update `PORT_STATUS.md` before ending a session. `j2pk status` prints its phase, the next TODO,
   the gates' last results and whether the kit submodule is behind; `j2pk sync --check` reports
   template changes since `j2pk new`.
+- `.claude/settings.json` (from the template) allows `j2pk`, read-only git, cmake, ninja, ctest and
+  the build scripts without a prompt, once the workspace is trusted (open Claude Code there once).
+  Its hooks run `j2pk patches --check` after every edit to `tools/port_patches.py` or `tools/fixes.py`
+  (a broken entry is reported at once) and warn on shell commands using `/tmp`. The build scripts
+  start a fresh CMake cache when the configure options (`J2PK_CMAKE_ARGS`) change.
 - For people: `j2pk ui` (terminal menu: gates, run one with a key, read a log) and `j2pk dashboard`
   (a local page over every port next to the kit). Both run the same `verify` stages.
 
