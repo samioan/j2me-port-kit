@@ -1,0 +1,173 @@
+"""j2pk bisect SEED [--ticks N] [--tick T] [--no-trace]: where do the runs part ways, and whose bug is it?
+
+1. Runs the oracle on the original class files and on the recompiled reference source (<id>/src,
+   renamed classes) with the same scenario, and compares both with the native trace of the last
+   `j2pk oracle` run (<id>/analysis/engine-native-SEED.txt).
+   - original != reference source: a decompile bug (fix in tools/fixes.py).
+   - reference source == original but != native: a translation or glue bug (port_patches.py,
+     the glue or the kit runtime); `j2pk oracle` shows the differing fields.
+2. For a decompile bug, traces every method entry of the game's classes during the first differing
+   tick in both runs (JDI, kit/oracle/TickTrace.java) and prints the first call that differs, with
+   context, in original names. --tick T traces that tick instead of searching.
+Traces: <id>/analysis/bisect-{original,reference}-SEED.txt. (Replaces dev/ref_oracle.py and
+dev/trace_cmp.py.)
+"""
+import argparse
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from . import javatools, oracle
+from .config import KIT, game_module
+from .script import write_script
+
+
+def first_diff(a, b):
+    i = next((k for k, (x, y) in enumerate(zip(a, b)) if x != y), None)
+    if i is None and len(a) != len(b):
+        i = min(len(a), len(b))
+    return i
+
+
+def name_maps(port):
+    """original class -> renamed, and (renamed class, renamed method) -> original method name."""
+    cmap, mrev = {}, {}
+    path = port.analysis / "names.merged.map"
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    for line in lines:
+        p = line.split()
+        if len(p) == 3 and p[0] == "class":
+            cmap[p[1]] = p[2]
+    for line in lines:
+        p = line.split()
+        if len(p) == 3 and p[0] == "method":
+            owner, rest = p[1].split(".", 1)
+            mrev[(cmap.get(owner, owner), p[2])] = rest[:rest.index("(")]
+    return cmap, mrev
+
+
+def main(port, argv) -> int:
+    sc = game_module(port, "scenarios")
+    if sc is None:
+        sys.exit("tools/scenarios.py is missing")
+    ap = argparse.ArgumentParser(prog="j2pk bisect")
+    ap.add_argument("seed", type=int)
+    ap.add_argument("--ticks", type=int, default=getattr(sc, "DEFAULT_TICKS", 2500))
+    ap.add_argument("--tick", type=int, help="trace this tick (skips the search)")
+    ap.add_argument("--no-trace", action="store_true", help="classify only")
+    a = ap.parse_args(argv)
+
+    java = Path(javatools.find_java())
+    javac = javatools.jdk_tool("javac")
+    sep = ";" if sys.platform == "win32" else ":"
+    cmap, mrev = name_maps(port)
+    rmap = {v: k for k, v in cmap.items()}
+    names = ",".join(f"{k}={v}" for k, v in cmap.items())
+    pkg = f"{port.package}." if port.package else ""
+    an = port.analysis
+    with tempfile.TemporaryDirectory(prefix="j2pk_bisect_") as t:
+        t = Path(t)
+        adapter, tool, raw, ref, orig, data, tt = (t / x for x in ("adapter", "tool", "raw", "ref", "orig", "data", "tt"))
+        for d in (adapter, tool, raw, ref, orig, data, tt):
+            d.mkdir()
+        oracle.compile_oracle(port, adapter, tool)
+        r = subprocess.run([str(javac), "-nowarn", "-proc:none", "-encoding", "UTF-8", "--release", "8", "-g",
+                            *port.javac_opts, "-cp", javatools.classpath(port.stubs), "-d", str(raw),
+                            *map(str, sorted(port.src.rglob("*.java")))], capture_output=True, text=True)
+        if r.returncode != 0:
+            print("the reference source does not compile (j2pk errors)")
+            return 2
+        for src_dir, dest in ((raw, ref), (port.extracted, orig)):
+            for f in src_dir.rglob("*"):
+                if f.is_file() and f.suffix == ".class":
+                    out = dest / f.relative_to(src_dir)
+                    out.parent.mkdir(parents=True, exist_ok=True)
+                    out.write_bytes(oracle.rewrite_system(f.read_bytes()))
+                elif f.is_file() and src_dir == port.extracted and "META-INF" not in f.parts:
+                    (data / f.name).write_bytes(f.read_bytes())
+        props = {**oracle.oracle_props(port.oracle), **sc.SYS_PROPS}
+        if port.checker.exists():
+            fonts = t / "fonts.txt"
+            subprocess.run([str(port.checker), "--data", str(port.extracted), "--ticks", "0", "--font-metrics", str(fonts),
+                            "--quiet"], check=True)
+            props["oracle.fonts"] = str(fonts)
+        script = t / "script.txt"
+        write_script(script, sc.scenario(a.seed, a.ticks))
+        runs = {"original": (orig, ""), "reference": (ref, names)}
+
+        def jvm_args(label):
+            classes, spec = runs[label]
+            boot = sep.join([str(adapter), str(tool), str(classes)])
+            return ["-Djava.awt.headless=true", *[f"-D{k}={v}" for k, v in props.items()], f"-Doracle.names={spec}",
+                    f"-Xbootclasspath/a:{boot}", f"--patch-module=java.base={data}"]
+
+        def oracle_args(label, trace):
+            return ["EngineOracle", str(script), str(a.ticks), str(a.seed), str(trace)]
+
+        tick = a.tick
+        if tick is None:
+            traces = {}
+            for label in runs:
+                out = an / f"bisect-{label}-{a.seed}.txt"
+                subprocess.run([str(java), *jvm_args(label), *oracle_args(label, out)], check=True,
+                               stdout=subprocess.DEVNULL)
+                traces[label] = out.read_text().splitlines()
+            o, rf = traces["original"], traces["reference"]
+            native_path = an / f"engine-native-{a.seed}.txt"
+            nat = native_path.read_text().splitlines() if native_path.exists() else None
+            d1 = first_diff(o, rf)
+            print(f"original vs reference source: " + (f"first difference at tick {d1}" if d1 is not None
+                                                        else f"identical, {len(o)} ticks"))
+            if nat is not None:
+                n = min(len(rf), len(nat))
+                d2 = first_diff(rf[:n], nat[:n])
+                print(f"reference source vs native:   " + (f"first difference at tick {d2}" if d2 is not None
+                                                          else f"identical over {n} ticks") + "  (last j2pk oracle run)")
+            else:
+                d2 = None
+                print("reference source vs native:   no native trace (run j2pk oracle)")
+            if d1 is None:
+                print("verdict: " + ("translation or glue bug: the decompiled source behaves like the original"
+                                     if d2 is not None else "no divergence"))
+                return 0 if d2 is None else 1
+            print("verdict: decompile bug: the recompiled source differs from the JAR (tools/fixes.py)")
+            tick = d1
+        if a.no_trace:
+            return 1
+        subprocess.run([str(javac), "-nowarn", "-d", str(tt), str(KIT / "oracle" / "TickTrace.java")], check=True)
+        calls = {}
+        for label in runs:
+            out = t / f"{label}.trace"
+            cls = list(cmap.values()) if label == "reference" else list(cmap.keys())
+            filters = ",".join(pkg + c for c in cls)
+            # TickTrace passes the JVM options as one space-separated string
+            opts = [x.replace(" ", "_") for x in jvm_args(label)]
+            r = subprocess.run([str(java), "-cp", str(tt), "TickTrace", str(tick), str(out), filters, "--", *opts,
+                                *oracle_args(label, t / f"{label}.txt")], capture_output=True, text=True, timeout=1800)
+            lines = out.read_text().splitlines() if out.exists() else []
+            if not lines:
+                print(f"{label}: no calls traced (TickTrace exit {r.returncode}): {r.stderr.strip()[-300:]}")
+                return 2
+            norm = []
+            for line in lines:
+                c, rest = line[len(pkg):].split(".", 1) if line.startswith(pkg) else line.split(".", 1)
+                name, desc = rest[:rest.index("(")], rest[rest.index("("):]
+                if label == "reference":
+                    for k, v in cmap.items():
+                        desc = desc.replace(f"L{pkg.replace('.', '/')}{v};", f"L{pkg.replace('.', '/')}{k};")
+                    name, c = mrev.get((c, name), name), rmap.get(c, c)
+                norm.append(f"{c}.{name}{desc}")
+            calls[label] = norm
+        x, y = calls["original"], calls["reference"]
+        i = first_diff(x, y)
+        print(f"tick {tick}: {len(x)} calls in the original, {len(y)} in the reference source (original names)")
+        if i is None:
+            print("identical call sequences: the difference is inside a method (j2pk method Class.name --bytecode)")
+            return 1
+        print(f"first different call: #{i}")
+        for k in range(max(0, i - 8), min(max(len(x), len(y)), i + 4)):
+            p = x[k] if k < len(x) else ""
+            q = y[k] if k < len(y) else ""
+            print(f"{'>' if k == i else ' '} {k:6d} {p:48s} | {q}")
+        return 1

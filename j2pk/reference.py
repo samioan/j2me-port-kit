@@ -278,5 +278,6 @@ def main(port, argv) -> int:
             print("  decompiler artifacts: fix each in tools/fixes.py with its bytecode evidence (j2pk bytecode CLASS METHOD;"
                   " kit/docs/PLAYBOOK.md lists the usual ones)")
             return 1
+        (port.logs / "compile-errors.txt").unlink(missing_ok=True)  # j2pk errors reads it
         print("compile check: OK (0 errors)", flush=True)
     return 0

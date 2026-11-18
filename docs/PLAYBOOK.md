@@ -11,7 +11,11 @@ Working rules that keep sessions short:
 - Never read whole generated files (`<id>/decompiled`, `src`, `port/gen`). Use `j2pk outline CLASS`
   (member line ranges, `--calls NAME`), `j2pk bytecode CLASS METHOD`, and grep.
 - One change, then the gate that covers it. A fix without its gate result is not done.
-- Update `PORT_STATUS.md` before ending a session.
+- Update `PORT_STATUS.md` before ending a session. `j2pk status` prints its phase, the next TODO,
+  the gates' last results and whether the kit submodule is behind; `j2pk sync --check` reports
+  template changes since `j2pk new`.
+- For people: `j2pk ui` (terminal menu: gates, run one with a key, read a log) and `j2pk dashboard`
+  (a local page over every port next to the kit). Both run the same `verify` stages.
 
 ## 0. New repository
 
@@ -32,8 +36,9 @@ Exit: `j2pk config` shows the port.
 `names.map` (`kit/java/ChRenamer.java` on the class files' symbol tables), applies
 `tools/fixes.py`, and compile-checks `<id>/src` against the MIDP stubs.
 
-Compile errors are decompiler artifacts. Fix each in `tools/fixes.py` with its bytecode evidence
-(`j2pk bytecode CLASS METHOD`); never edit `src` or `decompiled`. The usual ones:
+Compile errors are decompiler artifacts. `j2pk errors` groups them by method (most first);
+`j2pk method Class.name --bytecode` shows one method with its error lines marked beside the original
+bytecode. Fix each in `tools/fixes.py` with its bytecode evidence; never edit `src` or `decompiled`. The usual ones:
 
 | Symptom | Bytecode | Fix |
 |---|---|---|
@@ -85,9 +90,10 @@ Triage of a divergence (the oracle prints the first differing tick and fields):
 4. Random-looking differences: `java.util.Random` seeding (both seed from the game clock) or a
    string `hashCode`.
 5. Text layout: font metrics (the oracle reads the checker's `--font-metrics`).
-6. To tell a decompiler artifact from a translation bug, run the recompiled reference source
-   instead of the class files (`kit/dev/ref_oracle.py`): if it diverges too, it is the decompile.
-   `kit/dev/trace_cmp.py` diffs method-entry traces of one tick.
+6. To tell a decompiler artifact from a translation bug: `j2pk bisect SEED`. It runs the recompiled
+   reference source beside the class files; if that diverges too, it is the decompile, and it prints
+   the first differing method call of that tick (original names). "Identical call sequences" means
+   the difference is inside a method: `j2pk method Class.name --bytecode`.
 
 Exit: `j2pk oracle` identical on all scenarios, gameplay states visited.
 

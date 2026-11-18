@@ -154,6 +154,46 @@ def placeholder_art(root: Path, title: str, ico_name: str) -> None:
     icon.save(assets / ico_name, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
 
 
+RECORD = ".j2pk-template.json"
+
+
+def render_tree(values: dict) -> dict:
+    """{relative posix path: bytes} of templates/game rendered with `values` (LF line ends;
+    write_file gives .bat/.cmd CRLF)."""
+    out = {}
+    for src in sorted(TEMPLATES.rglob("*")):
+        if src.is_dir():
+            continue
+        rel = str(src.relative_to(TEMPLATES).as_posix()).replace("__ID__", values["ID"]) \
+            .replace("__SHORT_LOWER__", values["SHORT_LOWER"])
+        if rel.endswith(".tmpl"):
+            rel = rel[:-5]
+        if src.suffix in TEXT_SUFFIXES or src.name.endswith(".tmpl"):
+            out[rel] = render(src.read_text(encoding="utf-8"), values).encode("utf-8")
+        else:
+            out[rel] = src.read_bytes()
+    return out
+
+
+def write_file(dest: Path, data: bytes) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.suffix in (".bat", ".cmd"):
+        data = data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+    dest.write_bytes(data)
+
+
+def digest(data: bytes) -> str:
+    """Hash ignoring line ends (git may check text files out with CRLF)."""
+    return hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest()
+
+
+def write_record(root: Path, values: dict, files: dict) -> None:
+    """What j2pk sync compares against: the values and each rendered file's hash at this kit commit."""
+    r = subprocess.run(["git", "-C", str(KIT), "rev-parse", "--short", "HEAD"], capture_output=True, text=True)
+    record = {"kit": r.stdout.strip(), "values": values, "files": {k: digest(v) for k, v in sorted(files.items())}}
+    (root / RECORD).write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
+
+
 def main(_port, argv) -> int:
     ap = argparse.ArgumentParser(prog="j2pk new", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("dir", type=Path)
@@ -216,20 +256,10 @@ def main(_port, argv) -> int:
         "BUILD": f"{man.get('MIDlet-Name', a.title)} {man.get('MIDlet-Version', '')}, {base_w}x{base_h}".strip(),
     }
 
-    for src in sorted(TEMPLATES.rglob("*")):
-        if src.is_dir():
-            continue
-        rel = Path(str(src.relative_to(TEMPLATES)).replace("__ID__", a.id).replace("__SHORT_LOWER__", short.lower()))
-        if rel.name.endswith(".tmpl"):
-            rel = rel.with_name(rel.name[:-5])
-        dest = root / rel
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        if src.suffix in TEXT_SUFFIXES or src.name.endswith(".tmpl"):
-            text = render(src.read_text(encoding="utf-8"), values)
-            newline = "\r\n" if dest.suffix in (".bat", ".cmd") else "\n"
-            dest.write_text(text, encoding="utf-8", newline=newline)
-        else:
-            shutil.copyfile(src, dest)
+    files = render_tree(values)
+    for rel, data in files.items():
+        write_file(root / rel, data)
+    write_record(root, values, files)
     (root / "roms").mkdir(exist_ok=True)
     shutil.copyfile(a.jar, root / "roms" / a.jar.name)
     placeholder_art(root / a.id / "port", a.title, f"{short.lower()}.ico")

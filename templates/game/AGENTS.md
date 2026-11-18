@@ -30,6 +30,11 @@ the first change. **Where this port stands is `PORT_STATUS.md`; read it first an
     @@ID@@\port\build.bat [Debug|Release]    native build and data-free tests
     python kit/j2pk.py oracle               original class files vs the built engine
     python kit/j2pk.py verify               all of the above, one line each
+    python kit/j2pk.py status               PORT_STATUS phase, next TODO, gate results
+    python kit/j2pk.py errors | method C.m  compile errors by method; one method (--bytecode)
+    python kit/j2pk.py bisect SEED          oracle divergence: decompile or translation bug, first call
+    python kit/j2pk.py sync --check         template changes since j2pk new
+    python kit/j2pk.py ui | dashboard       terminal menu / local web page over the gates
     @@ID@@\port\build_dist.bat [version]     the release package
 
 ## Layout

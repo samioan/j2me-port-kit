@@ -10,6 +10,11 @@
   build [Debug|Release]     the native build and its tests (<id>/port/build.bat)
   oracle [--seeds ..]       original class files vs the Release checker, tick by tick
   verify [--stages ..]      every gate, one line each (logs in <id>/analysis/logs)
+  status                    PORT_STATUS phase, next TODO, gate results, kit behind or not
+  errors [--lines]          the last compile check's errors grouped by method
+  method C.name [--bytecode]  one method of the renamed source (C:LINE also), with its errors
+  bisect SEED [--ticks N]   decompile bug or translation bug? first differing tick and call
+  sync [--check]            template drift since j2pk new (--check reports, sync applies safe updates)
   bytecode CLASS [METHOD]   original bytecode of a class (or one method)
   outline CLASS [--big N | --calls NAME]
   config                    print the resolved configuration
@@ -60,7 +65,8 @@ def main(argv=None) -> int:
         cfg = rest[0] if rest else "Debug"
         return subprocess.run(["cmd", "/c", str(port.game / "port" / "build.bat"), cfg]).returncode
     modules = {"reference": "reference", "narrowing": "narrowing", "translate": "translate", "oracle": "oracle",
-               "verify": "verify", "bytecode": "bytecode", "outline": "outline"}
+               "verify": "verify", "bytecode": "bytecode", "outline": "outline", "status": "status",
+               "errors": "errors", "method": "method", "bisect": "bisect", "sync": "sync"}
     if cmd not in modules:
         print(f"unknown command {cmd!r}\n{__doc__}")
         return 2
