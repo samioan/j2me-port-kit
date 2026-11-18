@@ -99,7 +99,7 @@ a { color: var(--accent); }
   <h1>J2ME Port Kit Plan</h1>
   <p class="lede">Move what your J2ME ports share into one toolkit, put the lessons into Claude skills, and give the pipeline one command-line tool with short output. The scope is 16 games in 10 repos: everything on GitHub plus the four local Prince of Persia ports. Each step lists the files it touches and the check that has to pass before the next step starts.</p>
   <div class="statusline">
-    <span>Status: <b id="overall">The kit is complete for new ports: <code>j2pk new</code>, template, playbook, skills. <code>j2pk ui</code> done. Next: <code>j2pk dashboard</code> (4b.2)</b></span>
+    <span>Status: <b id="overall">The kit is complete for new ports: <code>j2pk new</code>, template, playbook, skills. <code>j2pk ui</code> and <code>dashboard</code> done. Next: <code>status</code>, <code>errors</code>/<code>method</code>/<code>bisect</code>, <code>sync --check</code> (4.1, 4.2)</b></span>
     <span>Pilot game: <b>The Two Thrones</b></span>
     <span>Updated <b>2026-11-18</b></span>
   </div>
@@ -260,11 +260,11 @@ a { color: var(--accent); }
 </section>
 
 <section>
-  <div class="phase-head"><span class="phase-no">4b</span><h2>A front end for the kit</h2><span class="chip doing">in progress</span></div>
+  <div class="phase-head"><span class="phase-no">4b</span><h2>A front end for the kit</h2><span class="chip done">done</span></div>
   <p>Built on top of <code>j2pk</code>, so the front end only reads the files the commands write (<code>evidence.json</code>, logs, <code>PORT_STATUS.md</code>) and starts the same commands. It adds no second way of doing anything.</p>
   <ol class="steps">
     <li data-id="4b.1"><div class="step-body"><p><code>j2pk ui</code>: a terminal menu. Pick a game; each gate shows pass, fail or not run, with its time and last result. One key runs a stage, another opens the log of the last failure. Python stdlib only, so it also works inside a Claude Code session.</p><p class="exit">Running and reading every TT gate works from the menu alone.</p></div><span class="chip done">done</span></li>
-    <li data-id="4b.2"><div class="step-body"><p><code>j2pk dashboard</code>: a local page served by a stdlib Python server. It shows every port on one screen: kit version and drift, gate status and tick counts, the roadmap phase, buttons for verify, build and package, and a log viewer.</p><p class="exit">After Phase 5, all translated ports appear with their latest results; a run started from the page shows its log while it runs.</p></div><span class="chip later">later</span></li>
+    <li data-id="4b.2"><div class="step-body"><p><code>j2pk dashboard</code>: a local page served by a stdlib Python server. It shows every port on one screen: kit version and drift, gate status and tick counts, the roadmap phase, buttons for verify, build and package, and a log viewer.</p><p class="exit">After Phase 5, all translated ports appear with their latest results; a run started from the page shows its log while it runs.</p></div><span class="chip done">done (TT; other ports appear when they have port.json)</span></li>
   </ol>
 </section>
 
@@ -369,6 +369,7 @@ a { color: var(--accent); }
     <div><time>2026-11-18</time><span>9.1, dry run on the Warrior Within JAR: scaffold in 4 s found MIDlet and canvas; reference stopped at 2 compile errors (the same WIDEN fix WW's own repo has); then translate, Debug and Release with tests passed from the template untouched, and the oracle ran 275 identical ticks before the game's unfixed narrowing findings. The run found and fixed: a required <code>game_platform.h</code>, a traceback on compile errors, a YAML-breaking skill description.</span></div>
     <div><time>2026-11-18</time><span>6: <code>docs/PLAYBOOK.md</code> (phases with exit checks, decompiler-artifact table mined from the four PoP ports' fixes, oracle triage, glue, widescreen rules, release); skills <code>j2me-port</code> (in every new repo) and <code>j2me-new-port</code> (user level, <code>j2pk skills</code> installs it). Hash gate baseline now defaults to <code>&lt;id&gt;/analysis/treehash.json</code>.</span></div>
     <div><time>2026-11-18</time><span>4b.1 done: <code>j2pk ui</code> lists the ports next to the kit (<code>j2pk/ports.py</code>, shared with the dashboard and <code>status</code>). Per gate: result, time, when, last line; a digit runs that gate, <code>l</code>+digit or <code>f</code> shows a log, <code>o</code> opens it. With piped stdin (a Claude Code session) it reads one command per line; <code>--once</code> prints the table. <code>verify</code> now merges <code>evidence.json</code> (stamped <code>at</code>; requested stages lose their old result even when a stop skipped them), so running one gate keeps the others. TT: from the menu, ran hash and read the oracle log; full verify all pass (12,073 ticks, replay 0, dist).</span></div>
+    <div><time>2026-11-18</time><span>4b.2 done: <code>j2pk dashboard</code> serves <code>j2pk/dashboard.html</code> from a stdlib <code>ThreadingHTTPServer</code> on 127.0.0.1:8765. One card per port: kit commit and how many commits it is behind, PORT_STATUS phase and next TODO, every gate with a log link and a run button, plus Verify all, Build Release and Package. Runs are the same <code>verify --stages</code> as the menu, one at a time per port; the side panel shows the output and the stage log being written. It refuses other Host headers and POSTs without <code>X-J2PK</code>, and log reads stay inside the logs folder. Checked in Chrome: an oracle run showed <code>oracle.log</code> live, then exit 0 and the updated row. TT full verify all pass.</span></div>
   </div>
 </section>
 </div>
