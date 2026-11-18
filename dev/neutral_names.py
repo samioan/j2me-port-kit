@@ -16,7 +16,9 @@ import sys
 from pathlib import Path
 
 RULES = [
-    (re.compile(r"\bnamespace pop\b"), "namespace j2me"),
+    # no leading \b: Java string literals hold "\nnamespace pop {"
+    (re.compile(r"namespace pop\b"), "namespace j2me"),
+    (re.compile(r"-DPOP_"), "-DGAME_"),   # CMake -D options
     (re.compile(r"\bpop::"), "j2me::"),
     (re.compile(r"\bpophost\b"), "j2mehost"),
     (re.compile(r"\bpopapi\b"), "gameapi"),
