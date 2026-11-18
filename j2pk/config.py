@@ -31,7 +31,8 @@ DEFAULTS = {
     "stubs": ["cldcapi11.jar", "midpapi20.jar", "nokiaui.jar"],
     "base_width": 0,
     "wide_width": 0,                    # the wide width the gates check (replay)
-    "check_exe": None,                  # default: pop_<id>_check.exe
+    "exe": None,                        # the game's executable name (default: the id); the checker is <exe>_check
+    "launcher": None,                   # the launcher's executable name (required by the build)
     "oracle": {},                       # EngineOracle's game description (kit/oracle/EngineOracle.java)
 }
 
@@ -90,7 +91,7 @@ class Port:
 
     @property
     def checker(self) -> Path:
-        name = self.check_exe or f"pop_{self.id}_check.exe"
+        name = f"{self.exe or self.id}_check.exe"
         return self.game / "port" / "build" / "Release" / name
 
     @property
