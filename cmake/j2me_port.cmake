@@ -23,6 +23,8 @@ set(GAME_VERSION "0.1.0-dev" CACHE STRING "Version string shown by the launcher"
 set(GAME_UPDATE_OWNER "" CACHE STRING "GitHub owner to check for updates")
 set(GAME_UPDATE_REPO "" CACHE STRING "GitHub repo to check for updates")
 set(GAME_UPDATE_TAG_PREFIX "v" CACHE STRING "Release tag prefix")
+# At file level: include(CTest) inside a function registers no tests.
+include(CTest)
 get_filename_component(J2ME_KIT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 
 function(_j2me_json out json key default)
@@ -96,7 +98,6 @@ function(add_j2me_port)
     endforeach()
   endif()
 
-  include(CTest)
   if(BUILD_TESTING)
     # Data-free: without game data the engine must report missing resources and keep ticking, not crash.
     add_test(NAME engine_runs_without_data COMMAND j2me_check --data no-such-directory --ticks 40 --quiet)
