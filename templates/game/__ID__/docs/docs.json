@@ -1,0 +1,3 @@
+{
+ "_about": "Text for the <!-- j2pk:NAME --> sections of this repo's .md files; j2pk docs fills them. Keys starting with _ are ignored; evidence and verify are built in; j2pk docs --help lists the placeholders."
+}

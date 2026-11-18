@@ -5,6 +5,10 @@ and gamepad. You need your own copy of the game: @@BUILD@@ (`@@JAR@@`).
 
 **Status:** in progress, see [PORT_STATUS.md](PORT_STATUS.md).
 
+<!-- j2pk:evidence -->
+(No oracle result yet: `j2pk verify`, then `j2pk docs`, fill this in.)
+<!-- /j2pk:evidence -->
+
 ## Playing
 
 Download a release, unzip it, run **@@SHORT@@.exe** and point it at your `.jar`.

@@ -22,7 +22,7 @@ local JDK path and need their arguments generalized first.
 | `instr.py` | Example: value logging in a copy of FS `Engine.I` | example only |
 | `add_autonames.py <repo>` | Adds automatic same-name member renames to a repo's build_reference.py | one-off migration |
 | `clone_from.py`, `clone_repo.py` | Clone a PoP repo's infrastructure with mechanical renames (replaced by `j2pk new`) | superseded later |
-| `gen_docs.py <repo> <json>` | Writes README, AGENTS, NATIVE_ENGINE and ROADMAP from `<id>/docs/docs.json` | generic |
+| `gen_docs.py <repo> <json>` | Writes README, AGENTS, NATIVE_ENGINE and ROADMAP from `<id>/docs/docs.json` | superseded: `j2pk docs` |
 | `ppm2png.py <out> <ppm>...` | Side-by-side PNG of check-exe screenshots (Pillow) | generic |
 | `sim.py`, `sim2.py` | File similarity across repos (the survey behind the plan) | hard-coded |
 | `neutral_names.py [--check] <path>...` | Renames pop/POP_ to the kit's j2me/GAME_ names in a port's sources | generic |

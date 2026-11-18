@@ -1,4 +1,5 @@
-"""Writes the per-repo documentation of a Prince of Persia port from one JSON description.
+"""SUPERSEDED by `j2pk docs` (sections in the port's own .md files, numbers from evidence.json).
+Writes the per-repo documentation of a Prince of Persia port from one JSON description.
 usage: gen_docs.py <repo> <json>"""
 import json
 import sys

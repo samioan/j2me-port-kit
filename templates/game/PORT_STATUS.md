@@ -29,4 +29,6 @@ the last `j2pk verify` result, what is open. An agent starting work reads this f
 
 ## Last verify
 
+<!-- j2pk:verify -->
 (none yet)
+<!-- /j2pk:verify -->

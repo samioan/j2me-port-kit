@@ -131,6 +131,12 @@ Exit: `j2pk verify` all gates.
 Real launcher art (`launcher/assets`, nothing from the game), README, `build_dist.bat`, CI green,
 `git tag vX.Y.Z` (the release workflow builds, packages and publishes; installed launchers update).
 
+Docs state numbers only from gates: put each claim (oracle ticks, scenarios, replay widths) in a
+`<!-- j2pk:NAME -->` ... `<!-- /j2pk:NAME -->` section whose text is `<id>/docs/docs.json`'s entry `NAME`
+with placeholders (`@@ORACLE_TICKS@@`, `@@REPLAY_WIDTHS@@`; `j2pk docs --help` lists them), then run
+`j2pk docs` after `j2pk verify`. `j2pk docs --check` fails when a section is out of date; a section
+whose gate has no passing result is kept and reported, never filled with a guess.
+
 ## Reference ports
 
 `pop-tt-remastered` (Two Thrones: keys, hook thread model, widescreen and PC options),
