@@ -4,6 +4,13 @@
     j2pk oracle --ticks 6000 --seeds 1 2 3   custom fuzz
     j2pk oracle --exe <other checker>        e.g. a Debug build
     j2pk oracle --script FILE                one key script instead of the generated ones
+    j2pk oracle --smoke                      seed 1 for 500 ticks: the inner loop (~2 s)
+
+Seeds run in parallel: every seed's JVM run and native run are separate processes started together
+(--jobs N caps them); the results print in seed order, and a divergence is analysed for the lowest
+failing seed. The oracle's own classes are compiled once per version into the tool cache.
+J2PK_JVM_OPTS adds JVM options (e.g. -XX:TieredStopAtLevel=1: a little faster with many seeds on
+few cores, slower for one).
 
 Both sides run the game's own thread under the same cooperative schedule and game clock (the glue's
 fiber scheduler and oracle/OracleThread.java), with the same scripted events and java.util.Random
@@ -20,16 +27,20 @@ adapter/ (files that replace the kit's adapter files of the same path). The orig
 rewritten to the oracle's (constant pool only). Traces go to <id>/analysis/.
 """
 import argparse
+import os
 import struct
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import javatools
 from .config import KIT, game_module
 from .script import write_script
 
+
+SMOKE_SEED, SMOKE_TICKS = 1, 500  # j2pk oracle --smoke (scenarios.py may set SMOKE_TICKS)
 
 REWRITE = {b"java/lang/System": b"oracle/OracleSyst", b"java/lang/Thread": b"oracle/OracleThread",
            b"Ljava/lang/Thread;": b"Loracle/OracleThread;", b"java/util/Random": b"oracle/OracleRandom",
@@ -91,6 +102,32 @@ def compile_oracle(port, adapter: Path, tool: Path) -> None:
     subprocess.run([str(javac), "-nowarn", "-cp", str(adapter), "-d", str(tool), *map(str, tool_sources)], check=True)
 
 
+def compiled_oracle(port) -> tuple[Path, Path]:
+    """(adapter, tool) class folders, compiled once per version of their sources (javac twice costs
+    about two seconds), in the tool cache."""
+    import hashlib
+    import shutil
+    sources = [Path(p) for p in adapter_sources(port)] + [KIT / "oracle" / "EngineOracle.java",
+                                                         *sorted((port.tools / "oracle").glob("*.java"))]
+    h = hashlib.sha256()
+    for p in sources:
+        h.update(str(p.name).encode() + b"\0" + p.read_bytes() + b"\0")
+    dest = javatools.cache() / "oracle" / h.hexdigest()[:16]
+    if not (dest / "ok").exists():
+        tmp = dest.with_name(dest.name + f".tmp{os.getpid()}")
+        shutil.rmtree(tmp, ignore_errors=True)
+        (tmp / "adapter").mkdir(parents=True)
+        (tmp / "tool").mkdir()
+        compile_oracle(port, tmp / "adapter", tmp / "tool")
+        (tmp / "ok").write_text("")
+        shutil.rmtree(dest, ignore_errors=True)
+        try:
+            tmp.rename(dest)
+        except OSError:  # another run made it first
+            shutil.rmtree(tmp, ignore_errors=True)
+    return dest / "adapter", dest / "tool"
+
+
 def main(port, argv) -> int:
     sc = game_module(port, "scenarios")
     if sc is None:
@@ -104,7 +141,11 @@ def main(port, argv) -> int:
     ap.add_argument("--ticks", type=int, default=getattr(sc, "DEFAULT_TICKS", 2500))
     ap.add_argument("--seeds", type=int, nargs="*", default=getattr(sc, "DEFAULT_SEEDS", [1, 2, 3, 4, 5, 6]))
     ap.add_argument("--script", type=Path, help="use this key script instead of generated fuzz")
+    ap.add_argument("--smoke", action="store_true", help=f"the inner-loop check: seed {SMOKE_SEED}, {SMOKE_TICKS} ticks")
+    ap.add_argument("--jobs", type=int, default=0, help="parallel processes (default: two per seed, up to the CPU count)")
     args = ap.parse_args(argv)
+    if args.smoke:
+        args.seeds, args.ticks = [SMOKE_SEED], getattr(sc, "SMOKE_TICKS", SMOKE_TICKS)
 
     java = Path(javatools.find_java())
     sep = ";" if sys.platform == "win32" else ":"
@@ -112,10 +153,10 @@ def main(port, argv) -> int:
     total = 0
     with tempfile.TemporaryDirectory(prefix="pop_oracle_") as tmp:
         tmp = Path(tmp)
-        adapter, tool, classes, data = tmp / "adapter", tmp / "tool", tmp / "classes", tmp / "data"
-        for d in (adapter, tool, classes, data):
+        classes, data = tmp / "classes", tmp / "data"
+        for d in (classes, data):
             d.mkdir()
-        compile_oracle(port, adapter, tool)
+        adapter, tool = compiled_oracle(port)
         for f in EXTRACTED.rglob("*"):
             if f.is_file() and f.suffix == ".class":
                 dest = classes / f.relative_to(EXTRACTED)
@@ -129,34 +170,44 @@ def main(port, argv) -> int:
         # through Class.getResourceAsStream on bootstrap classes, i.e. as java.base resources
         boot = sep.join([str(adapter), str(tool), str(classes)])
         props = [f"-D{k}={v}" for k, v in {**oracle_props(port.oracle), **SYS_PROPS}.items()] + [f"-Doracle.fonts={fonts}"]
+        def paths(seed):
+            script = args.script or tmp / f"script{seed}.txt"
+            return script, ANALYSIS / f"engine-oracle-{seed}.txt", ANALYSIS / f"engine-native-{seed}.txt"
+
+        def run_java(seed, extra=()):
+            script, java_trace, _ = paths(seed)
+            cmd = [str(java), "-Djava.awt.headless=true", *os.environ.get("J2PK_JVM_OPTS", "").split(), *props, f"-Xbootclasspath/a:{boot}",
+                   f"--patch-module=java.base={data}", "EngineOracle", str(script), str(args.ticks), str(seed),
+                   str(java_trace), *extra]
+            subprocess.run(cmd, check=True)
+
+        def run_cpp(seed, extra=()):
+            script, _, cpp_trace = paths(seed)
+            cmd = [str(args.exe), "--data", str(EXTRACTED), "--ticks", str(args.ticks), "--seed", str(seed),
+                   "--script", str(script), "--trace", str(cpp_trace), "--quiet", *extra]
+            subprocess.run(cmd, check=True)
+
+        if not args.script:
+            for seed in args.seeds:
+                write_script(paths(seed)[0], sc.scenario(seed, args.ticks))
+        # Every seed's JVM run and native run at once (each is one process); results in seed order.
+        jobs = max(1, args.jobs or min(2 * len(args.seeds), os.cpu_count() or 1))
+        with ThreadPoolExecutor(max_workers=jobs) as pool:
+            futures = {seed: (pool.submit(run_java, seed), pool.submit(run_cpp, seed)) for seed in args.seeds}
+            for seed in args.seeds:
+                for f in futures[seed]:
+                    f.result()
         for seed in args.seeds:
-            script = tmp / f"script{seed}.txt"
-            if args.script:
-                script = args.script
-            else:
-                write_script(script, sc.scenario(seed, args.ticks))
-            java_trace, cpp_trace = ANALYSIS / f"engine-oracle-{seed}.txt", ANALYSIS / f"engine-native-{seed}.txt"
-
-            def run_java(extra=()):
-                cmd = [str(java), "-Djava.awt.headless=true", *props, f"-Xbootclasspath/a:{boot}",
-                       f"--patch-module=java.base={data}", "EngineOracle", str(script), str(args.ticks), str(seed),
-                       str(java_trace), *extra]
-                subprocess.run(cmd, check=True)
-
-            def run_cpp(extra=()):
-                cmd = [str(args.exe), "--data", str(EXTRACTED), "--ticks", str(args.ticks), "--seed", str(seed),
-                       "--script", str(script), "--trace", str(cpp_trace), "--quiet", *extra]
-                subprocess.run(cmd, check=True)
-
-            run_java()
-            run_cpp()
+            _, java_trace, cpp_trace = paths(seed)
+            run_java_dump = lambda extra, s=seed: run_java(s, extra)
+            run_cpp_dump = lambda extra, s=seed: run_cpp(s, extra)
             a, b = java_trace.read_text().splitlines(), cpp_trace.read_text().splitlines()
             states = sorted({int(line.split()[2]) for line in a})
             for i, (x, y) in enumerate(zip(a, b)):
                 if x != y:
                     dj, dc = ANALYSIS / "engine-oracle-dump.txt", ANALYSIS / "engine-native-dump.txt"
-                    run_java((str(i), str(dj)))
-                    run_cpp(("--dump", str(i), str(dc)))
+                    run_java_dump((str(i), str(dj)))
+                    run_cpp_dump(("--dump", str(i), str(dc)))
                     jl, cl = dj.read_text().splitlines(), dc.read_text().splitlines()
                     print(f"seed {seed}: first divergence at tick {i}: oracle '{x}' native '{y}'")
                     shown = 0

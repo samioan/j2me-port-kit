@@ -29,6 +29,7 @@ the first change. **Where this port stands is `PORT_STATUS.md`; read it first an
     python kit/j2pk.py translate            @@ID@@/src (+ port patches) -> @@ID@@/port/gen
     @@ID@@\port\build.bat [Debug|Release]    native build and data-free tests
     python kit/j2pk.py oracle               original class files vs the built engine
+    python kit/j2pk.py oracle --smoke       the same for one seed, 500 ticks: the inner loop
     python kit/j2pk.py verify               all of the above, one line each
     python kit/j2pk.py status               PORT_STATUS phase, next TODO, gate results
     python kit/j2pk.py errors | method C.m  compile errors by method; one method (--bytecode)

@@ -8,7 +8,7 @@
   narrowing                 narrowing casts and call targets vs the original; new findings only
   translate [--vanilla]     apply tools/port_patches.py + port_java, translate to <id>/port/gen
   build [Debug|Release]     the native build and its tests (<id>/port/build.bat)
-  oracle [--seeds ..]       original class files vs the Release checker, tick by tick
+  oracle [--seeds ..|--smoke]  original class files vs the Release checker, tick by tick (seeds in parallel)
   verify [--stages ..]      every gate, one line each (logs in <id>/analysis/logs)
   status                    PORT_STATUS phase, next TODO, gate results, kit behind or not
   errors [--lines]          the last compile check's errors grouped by method
