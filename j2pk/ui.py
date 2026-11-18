@@ -33,7 +33,7 @@ def render(ports, i):
     width = shutil.get_terminal_size((120, 30)).columns
     kv, st = P.kit_version(port), P.status(port.root)
     print(f"{BOLD}j2pk ui{OFF}  [{i + 1}/{len(ports)}] {port.title} ({port.id})  {DIM}{port.root}{OFF}")
-    sync = "" if kv["current"] or kv["port"].startswith("(") else f"  {RED}kit is at {kv['kit']}: bump the submodule{OFF}"
+    sync = "" if kv["current"] or kv["port"].startswith("(") else f"  {RED}{kv['behind'] if kv['behind'] is not None else '?'} commit(s) behind the kit ({kv['kit']}){OFF}"
     print(f"kit {kv['port']}{sync}")
     if st["file"]:
         print(f"phase {st['done']}/{st['total']}: {st['phase'] or 'all done'}"

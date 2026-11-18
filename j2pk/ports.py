@@ -96,7 +96,13 @@ def git_head(path: Path) -> str:
 def kit_version(port) -> dict:
     """The port's kit submodule commit against this kit's commit."""
     mine, theirs = git_head(KIT), git_head(port.root / "kit")
-    return {"port": theirs or "(no kit/)", "kit": mine, "current": bool(theirs) and theirs.split()[0] == mine.split()[0]}
+    behind = None
+    if theirs and mine:
+        r = subprocess.run(["git", "-C", str(KIT), "rev-list", "--count", f"{theirs.split()[0]}..HEAD"],
+                           capture_output=True, text=True)
+        behind = int(r.stdout) if r.returncode == 0 and r.stdout.strip().isdigit() else None
+    return {"port": theirs or "(no kit/)", "kit": mine, "behind": behind,
+            "current": bool(theirs) and theirs.split()[0] == mine.split()[0]}
 
 
 def status(root: Path) -> dict:

@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>j2pk dashboard</title>
+<style>
+:root {
+  --bg: #f5f6f8; --surface: #fff; --fg: #1b2330; --muted: #5a6677; --line: #dde2ea; --code: #eef1f5;
+  --accent: #9a6b12; --ok: #2f7a4b; --ok-bg: #e2f2e8; --bad: #b3261e; --bad-bg: #fbe4e2; --none: #6b7584; --none-bg: #eceff3;
+  --run: #3c5fa8; --run-bg: #e3eaf8;
+  --mono: Consolas, "Cascadia Mono", "Courier New", monospace;
+  --sans: "Segoe UI", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) { :root {
+  --bg: #12161d; --surface: #1a2029; --fg: #e3e8ef; --muted: #9aa5b5; --line: #2c3440; --code: #212835;
+  --accent: #e0b25a; --ok: #7fd19c; --ok-bg: #183324; --bad: #f2a29b; --bad-bg: #3a1d1b; --none: #a3adbb; --none-bg: #262d38;
+  --run: #9db8f0; --run-bg: #1d2a45; color-scheme: dark; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 var(--sans); }
+header { padding: 18px 20px 10px; display: flex; gap: 16px; align-items: baseline; flex-wrap: wrap; }
+h1 { font-size: 1.25rem; margin: 0; }
+h2 { font-size: 1.05rem; margin: 0; }
+.muted { color: var(--muted); }
+.mono, pre, code { font-family: var(--mono); font-size: 0.86em; }
+main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 40%); gap: 16px; padding: 0 20px 20px; align-items: start; }
+@media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; display: grid; gap: 10px; margin-bottom: 16px; min-width: 0; }
+.head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.head .grow { flex: 1; }
+.chip { display: inline-block; font: 600 0.7rem/1 var(--mono); padding: 4px 7px; border-radius: 999px; text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; }
+.chip.ok { color: var(--ok); background: var(--ok-bg); }
+.chip.FAIL, .chip.behind { color: var(--bad); background: var(--bad-bg); }
+.chip.none { color: var(--none); background: var(--none-bg); }
+.chip.run { color: var(--run); background: var(--run-bg); }
+.tablewrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font: 600 0.7rem var(--mono); text-transform: uppercase; color: var(--muted); }
+tr:last-child td { border-bottom: 0; }
+td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+td.last { font-family: var(--mono); font-size: 0.82em; word-break: break-word; }
+button { font: inherit; font-size: 0.85em; padding: 3px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:disabled { opacity: .45; cursor: default; }
+button.primary { border-color: var(--accent); }
+a { color: var(--accent); cursor: pointer; }
+.panel { position: sticky; top: 12px; }
+pre { background: var(--code); border-radius: 8px; padding: 10px 12px; margin: 0; overflow: auto; max-height: 70vh; white-space: pre-wrap; word-break: break-word; }
+.err { color: var(--bad); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<header><h1>j2pk dashboard</h1><span class="muted">kit <span id="kit" class="mono"></span></span><span id="msg" class="err"></span></header>
+<main>
+  <div id="ports"></div>
+  <div class="panel card"><div class="head"><h2 id="ptitle" class="grow">Output</h2><span id="pstate"></span></div>
+    <pre id="pbody" class="muted">Run a gate, or pick a log.</pre></div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+let data = null, watching = null;   // watching: {port, mode: "job"} or {port, mode: "log", name}
+
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === "class") e.className = v; else if (k.startsWith("on")) e[k] = v; else e.setAttribute(k, v);
+  }
+  for (const k of kids) if (k != null) e.append(k);
+  return e;
+}
+const chip = (cls, text) => el("span", {class: "chip " + cls}, text);
+
+async function api(path, body) {
+  const opt = body ? {method: "POST", headers: {"Content-Type": "application/json", "X-J2PK": "1"}, body: JSON.stringify(body)} : {};
+  const r = await fetch(path, opt);
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.status);
+  return j;
+}
+
+function render() {
+  $("kit").textContent = data.kit;
+  const box = $("ports"); box.replaceChildren();
+  if (!data.ports.length) box.append(el("div", {class: "card"}, "No ports found next to the kit (a folder with port.json)."));
+  for (const p of data.ports) {
+    const st = p.status, kit = p.kit;
+    const kitChip = kit.port.startsWith("(") ? chip("none", "no kit/") : kit.current ? chip("ok", "kit current") : chip("behind", kit.behind != null ? `kit ${kit.behind} behind` : "kit differs");
+    const phase = st.file ? `phase ${st.done}/${st.total}: ${st.phase || "all done"}` : "no PORT_STATUS.md";
+    const runBtn = (gate, label, cls) => el("button", {class: cls || "", onclick: () => run(p.key, gate), ...(p.running ? {disabled: ""} : {})}, label);
+    const rows = p.gates.map((g, i) => el("tr", {},
+      el("td", {class: "mono"}, g.name),
+      el("td", {}, chip(g.state === "-" ? "none" : g.state, g.state === "-" ? "not run" : g.state)),
+      el("td", {class: "num"}, g.seconds != null ? g.seconds.toFixed(1) + "s" : ""),
+      el("td", {class: "num muted"}, g.when),
+      el("td", {class: "last"}, g.last + (g.runs > 1 ? `  (${g.runs} runs)` : "")),
+      el("td", {}, g.log ? el("a", {onclick: () => showLog(p.key, g.log)}, "log") : ""),
+      el("td", {}, runBtn(g.name, "run"))));
+    box.append(el("div", {class: "card"},
+      el("div", {class: "head"}, el("h2", {class: "grow"}, `${p.title} `, el("span", {class: "muted mono"}, p.id)),
+        p.running ? chip("run", "running") : null, kitChip),
+      el("div", {class: "muted"}, el("span", {class: "mono"}, p.root), ` · kit ${kit.port}`),
+      el("div", {}, phase, st.todo ? el("span", {class: "muted"}, `  · next TODO (${st.todos}): ${st.todo}`) : null),
+      el("div", {class: "head"}, runBtn("all", "Verify all", "primary"), runBtn("release", "Build Release"), runBtn("dist", "Package"),
+        el("a", {onclick: () => { watching = {port: p.key, mode: "job"}; poll(); }}, "last run output")),
+      el("div", {class: "tablewrap"}, el("table", {},
+        el("thead", {}, el("tr", {}, ...["gate", "result", "time", "when", "last line", "", ""].map(h => el("th", {}, h)))),
+        el("tbody", {}, ...rows)))));
+  }
+}
+
+async function load() {
+  try { data = await api("/api/ports"); $("msg").textContent = ""; render(); }
+  catch (e) { $("msg").textContent = "dashboard server not reachable: " + e.message; }
+}
+
+async function run(port, gate) {
+  try { await api("/api/run", {port, gate}); watching = {port, mode: "job"}; await load(); poll(); }
+  catch (e) { $("msg").textContent = e.message; }
+}
+
+async function showLog(port, name) {
+  watching = {port, mode: "log", name};
+  try {
+    const j = await api(`/api/log?port=${encodeURIComponent(port)}&name=${encodeURIComponent(name)}`);
+    $("ptitle").textContent = `${port} · ${name}`; $("pstate").replaceChildren();
+    $("pbody").className = ""; $("pbody").textContent = j.text || "(empty)";
+  } catch (e) { $("pbody").textContent = e.message; }
+}
+
+let timer = null;
+async function poll() {
+  clearTimeout(timer);
+  if (!watching || watching.mode !== "job") return;
+  const port = watching.port;
+  let j;
+  try { j = await api(`/api/job?port=${encodeURIComponent(port)}`); } catch (e) { $("pbody").textContent = e.message; return; }
+  if (!watching || watching.port !== port || watching.mode !== "job") return;
+  if (!j.cmd) { $("ptitle").textContent = port; $("pbody").textContent = "No run from this page yet."; return; }
+  $("ptitle").textContent = `${port} · ${j.cmd}`;
+  $("pstate").replaceChildren(j.running ? chip("run", `running ${j.seconds}s`) : chip(j.rc === 0 ? "ok" : "FAIL", `exit ${j.rc}`));
+  const parts = [j.output.join("\n")];
+  if (j.running && j.log) parts.push(`--- ${j.log} (live) ---\n` + j.tail.join("\n"));
+  const text = parts.filter(Boolean).join("\n\n");
+  $("pbody").className = ""; $("pbody").textContent = text || "(starting)";
+  if (j.running) timer = setTimeout(poll, 1000); else load();
+}
+
+load();
+setInterval(load, 15000);
+</script>
+</body>
+</html>

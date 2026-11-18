@@ -14,6 +14,7 @@
   outline CLASS [--big N | --calls NAME]
   config                    print the resolved configuration
   ui [--once]               terminal menu: every port's gates, run one with a key, read its log
+  dashboard [--port N]      local web page: every port's kit version, phase and gates; run buttons
 """
 import subprocess
 import sys
@@ -42,6 +43,9 @@ def main(argv=None) -> int:
     if cmd == "ui":
         from . import ui
         return ui.main(None, rest)
+    if cmd == "dashboard":
+        from . import dashboard
+        return dashboard.main(None, rest)
     port = config.load()
     if cmd == "bootstrap":
         from . import javatools
