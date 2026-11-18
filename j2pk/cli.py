@@ -16,6 +16,8 @@
   bisect SEED [--ticks N]   decompile bug or translation bug? first differing tick and call
   sync [--check]            template drift since j2pk new (--check reports, sync applies safe updates)
   docs [--check]            fill the <!-- j2pk:NAME --> sections of the .md files from docs.json + evidence
+  patches [--check]         port_patches.py counts against <id>/src, fixes.py applied (under 1 s)
+  hook EVENT                Claude Code hooks (post-edit, post-shell; .claude/settings.json)
   bytecode CLASS [METHOD]   original bytecode of a class (or one method)
   outline CLASS [--big N | --calls NAME]
   config                    print the resolved configuration
@@ -49,6 +51,9 @@ def main(argv=None) -> int:
     if cmd == "ui":
         from . import ui
         return ui.main(None, rest)
+    if cmd == "hook":
+        from . import hook
+        return hook.main(None, rest)
     if cmd == "dashboard":
         from . import dashboard
         return dashboard.main(None, rest)
@@ -67,7 +72,8 @@ def main(argv=None) -> int:
         return subprocess.run(["cmd", "/c", str(port.game / "port" / "build.bat"), cfg]).returncode
     modules = {"reference": "reference", "narrowing": "narrowing", "translate": "translate", "oracle": "oracle",
                "verify": "verify", "bytecode": "bytecode", "outline": "outline", "status": "status",
-               "errors": "errors", "method": "method", "bisect": "bisect", "sync": "sync", "docs": "docs"}
+               "errors": "errors", "method": "method", "bisect": "bisect", "sync": "sync", "docs": "docs",
+               "patches": "patches"}
     if cmd not in modules:
         print(f"unknown command {cmd!r}\n{__doc__}")
         return 2

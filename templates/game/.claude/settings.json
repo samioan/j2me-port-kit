@@ -1,0 +1,51 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python kit/j2pk.py *)",
+      "Bash(python kit\\j2pk.py *)",
+      "Bash(py kit/j2pk.py *)",
+      "Bash(kit/j2pk.cmd *)",
+      "PowerShell(python kit/j2pk.py *)",
+      "PowerShell(python kit\\j2pk.py *)",
+      "PowerShell(py kit/j2pk.py *)",
+      "PowerShell(kit\\j2pk.cmd *)",
+      "Bash(git status *)", "Bash(git status)",
+      "Bash(git diff *)", "Bash(git diff)",
+      "Bash(git log *)", "Bash(git log)",
+      "Bash(git show *)",
+      "Bash(git branch)", "Bash(git branch --show-current)",
+      "Bash(git rev-parse *)",
+      "Bash(git ls-files *)", "Bash(git ls-files)",
+      "Bash(git blame *)",
+      "Bash(git grep *)",
+      "Bash(git submodule status *)", "Bash(git submodule status)",
+      "PowerShell(git status *)", "PowerShell(git status)",
+      "PowerShell(git diff *)", "PowerShell(git diff)",
+      "PowerShell(git log *)", "PowerShell(git log)",
+      "PowerShell(git show *)",
+      "PowerShell(git rev-parse *)",
+      "PowerShell(git ls-files *)",
+      "PowerShell(git submodule status *)", "PowerShell(git submodule status)",
+      "Bash(cmake *)", "Bash(ninja *)", "Bash(ctest *)",
+      "PowerShell(cmake *)", "PowerShell(ninja *)", "PowerShell(ctest *)",
+      "Bash(cmd /c @@ID@@\\port\\build.bat *)", "Bash(cmd /c @@ID@@\\port\\build.bat)",
+      "Bash(cmd /c @@ID@@\\port\\build_dist.bat *)", "Bash(cmd /c @@ID@@\\port\\build_dist.bat)",
+      "Bash(cmd //c @@ID@@\\port\\build.bat *)", "Bash(cmd //c @@ID@@\\port\\build_dist.bat *)",
+      "PowerShell(.\\@@ID@@\\port\\build.bat *)", "PowerShell(.\\@@ID@@\\port\\build.bat)",
+      "PowerShell(.\\@@ID@@\\port\\build_dist.bat *)", "PowerShell(.\\@@ID@@\\port\\build_dist.bat)",
+      "PowerShell(cmd /c @@ID@@\\port\\build.bat *)", "PowerShell(cmd /c @@ID@@\\port\\build_dist.bat *)"
+    ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [{"type": "command", "command": "python \"$CLAUDE_PROJECT_DIR/kit/j2pk.py\" hook post-edit", "timeout": 15}]
+      },
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [{"type": "command", "command": "python \"$CLAUDE_PROJECT_DIR/kit/j2pk.py\" hook post-shell", "timeout": 10}]
+      }
+    ]
+  }
+}
