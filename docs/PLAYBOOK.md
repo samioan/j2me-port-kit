@@ -176,8 +176,8 @@ Desktop features are `tools/port_patches.py` (asserting text patches on a copy o
   that interpolation reproduces every tick exactly.
 - In-game PC options: a port menu entry and state calling `PortNative.setting*` (an entry the game
   hides anyway can become it, as Blood+'s menu item 9; `options.optionsMenu`, never in the oracle).
-  The port's own classes are initialized by `portClinitAll()` after the game's (see a finished
-  port's `PortMenu.java` for the pattern; it must use the game's own fonts).
+  The port's own classes are initialized by `portClinitAll()` after the game's. See a finished
+  port's `PortMenu.java` for the pattern (TT, Blood+); it must use the game's own fonts.
 
 Exit: `j2pk verify` all gates.
 
