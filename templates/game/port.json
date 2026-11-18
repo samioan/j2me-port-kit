@@ -18,6 +18,7 @@
     "midlet": "@@MIDLET@@",
     "canvas": "@@CANVAS@@",
     "state": [],
-    "threads": "services"
+    "threads": "services",
+    "show_notify": true
   }
 }

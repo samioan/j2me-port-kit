@@ -57,6 +57,8 @@ void start(std::int64_t randomSeed, bool) {
     g_midlet = jnew<PortMidlet>();
     try {
         g_midlet->startApp(); // creates the canvas, starts the game thread, setCurrent
+        if (kShowNotifyAtStart)
+            if (PortCanvas* c = canvas()) c->showNotify(); // setCurrent shows it (port.json oracle.show_notify)
     } catch (JavaThrow& e) {
         hostLog("startApp: " + jutf8(e.ex->toString()));
     }

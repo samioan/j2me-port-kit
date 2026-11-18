@@ -211,6 +211,12 @@ public final class EngineOracle {
         if (canvas == null) throw new IllegalStateException("the canvas " + game.getName() + " is neither in a static field of "
                                                             + midletClass.getName() + " nor set current by startApp");
         field(scheduler, "canvas").set(null, canvas);
+        // oracle.show_notify: the phone calls showNotify when setCurrent shows the canvas (games that
+        // start their thread there); the glue does the same after startApp (gen/game_port.h)
+        if ("true".equals(System.getProperty("oracle.show_notify"))) {
+            Method show = method(game, "showNotify");
+            show.invoke(canvas);
+        }
         Method keyPressed = method(game, "keyPressed", int.class), keyReleased = method(game, "keyReleased", int.class);
         Method pPressed = null, pReleased = null, pDragged = null;
         if (!pointer.isEmpty()) {
@@ -258,7 +264,11 @@ public final class EngineOracle {
         Field state = null;
         for (String name : System.getProperty("oracle.state", "").split("\\|"))
             for (Field f : fields(game, true)) if (f.getName().equals(name) && f.getType() == int.class) state = f;
-        List<Field> gameFields = fields(game, false);
+        // the canvas's instance fields, inherited game-class fields first (as J2Cpp's portDumpFields)
+        List<Field> gameFields = new ArrayList<>();
+        List<Class<?>> canvasChain = new ArrayList<>();
+        for (Class<?> k = game; k == game || gameClass(k); k = k.getSuperclass()) canvasChain.add(0, k);
+        for (Class<?> k : canvasChain) gameFields.addAll(fields(k, false));
         try (PrintWriter trace = new PrintWriter(Files.newBufferedWriter(Paths.get(args[3]), StandardCharsets.UTF_8))) {
             for (int t = 0; t < ticks; t++) {
                 tickMarker(t);

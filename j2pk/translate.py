@@ -104,6 +104,9 @@ def port_header(port) -> str:
               "inline void portRun(const Ref<Object>& r) {"]
     lines += [f"    if (jinstanceof<{n}>(r)) {{ jcast<Ref<{n}>>(r)->run(); return; }}" for n in runnables]
     lines += ["    (void)r;", "}"]
+    lines += ["", "// port.json oracle.show_notify: call the canvas's showNotify after startApp, as the phone does",
+              "// when setCurrent shows it (EngineOracle does the same).",
+              f"constexpr bool kShowNotifyAtStart = {'true' if o.get('show_notify') else 'false'};"]
     if o.get("midlet") and o.get("canvas"):
         lines += ["", f"using PortMidlet = {names.get(o['midlet'], o['midlet'])};",
                   f"using PortCanvas = {names.get(o['canvas'], o['canvas'])};"]
