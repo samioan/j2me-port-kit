@@ -114,6 +114,9 @@ def main() -> int:
         else:
             print(f"unknown stage {st}")
             return 2
+        if not ok and st in ("reference", "translate", "debug", "release"):
+            print(f"stopped: later stages need {st}")
+            break
     (logs / "gates.json").write_text(json.dumps(results, indent=1), encoding="utf-8")
     print("ALL GATES PASS" if ok else "GATES FAILED", f"(logs: {logs})")
     return 0 if ok else 1

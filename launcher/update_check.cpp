@@ -1,4 +1,5 @@
 #include "launcher/update_check.h"
+#include "launcher/game_identity.h"
 
 #include <windows.h>
 
