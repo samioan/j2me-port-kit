@@ -221,6 +221,10 @@ def main(_port, argv) -> int:
     ap.add_argument("--owner", default="", help="GitHub owner for the launcher's update check")
     ap.add_argument("--platform", default="", help="microedition.platform the game expects (e.g. NokiaN73)")
     ap.add_argument("--kit-url", help="submodule URL (default: this kit's origin, else ../j2me-port-kit)")
+    ap.add_argument("--jad", type=Path, help="the JAD shipped with the JAR: its properties join the manifest's "
+                    "(getAppProperty; the JAD's win, as on a phone)")
+    ap.add_argument("--prop", action="append", default=[], metavar="KEY=VALUE",
+                    help="an app property the JAD would give (e.g. a vendor's Glu-Wap-Type=0); repeatable")
     ap.add_argument("--no-git", action="store_true")
     a = ap.parse_args(argv)
 
@@ -234,7 +238,15 @@ def main(_port, argv) -> int:
     if root.exists() and any(root.iterdir()):
         sys.exit(f"{root} exists and is not empty")
     jar = read_jar(a.jar)
-    man = jar["manifest"]
+    man = dict(jar["manifest"])
+    if a.jad:  # JAD lines are "Key: value"; UTF-8 per MIDP
+        for line in a.jad.read_text(encoding="utf-8", errors="replace").splitlines():
+            if ":" in line:
+                k, v = line.split(":", 1)
+                man[k.strip()] = v.strip()
+    for kv in a.prop:
+        k, v = kv.split("=", 1)
+        man[k] = v
     midlet_entry = man.get("MIDlet-1", "")
     midlet = midlet_entry.split(",")[-1].strip().replace(".", "/") if midlet_entry else ""
     if midlet not in jar["classes"]:
