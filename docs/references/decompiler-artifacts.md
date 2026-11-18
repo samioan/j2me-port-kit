@@ -139,3 +139,19 @@ target (SoD's two save writers `a(byte[],int,int)` and `a(byte[],int,short)`: th
 clobbered the next byte, found by the oracle at save offset 805,
 [23a92e8](https://github.com/samioan/soul-of-darkness-remastered/commit/23a92e8)). `j2pk narrowing`
 lists the call-target differences; fix with `OVERLOADS` (regex, cast the argument).
+
+## Automatic since the Blood+ JAR (kit, no per-game entry)
+
+The first Glu Mobile JAR (an optimizer that reuses local slots and folds always-null fields)
+produced 100+ compile errors; these made it compile and match the narrowing counts with no
+hand-written fix. Each is the same program by construction.
+
+| Artifact | Where it is handled |
+|---|---|
+| 3. Optimizer-reused local slots | `port.json` `split_locals` (template default): `kit/java/SplitLocals.java` splits each slot into one slot per web of reaching stores before Vineflower runs |
+| `null.m(...)`: a call or field access on `aconst_null` | the same pass inserts `checkcast Owner` (always succeeds on null) |
+| `new T;` ... `v.<init>(...)` ("Unable to resugar constructor") around a lazy init | `reference.resugar_constructors` |
+| a field named like a class used statically (`g.a()` read as the field `g`) | `auto_names`: the field takes its type code |
+| 9. Missing `throws` | `reference.add_throws`, from javac's errors, repeated for callers |
+| narrowing count findings (WIDEN, conditional casts, locals assigned to each other) | `j2pk narrowing --fix --write` |
+| `i2b` before `bastore` (and `i2s`/`i2c` before `sastore`/`castore`) | not counted by `j2pk narrowing`: a no-op |

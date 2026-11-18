@@ -27,6 +27,7 @@ DEFAULTS = {
     "extracted_marker": None,           # a file that shows the JAR is extracted (default: any .class)
     "vineflower_opts": [],              # extra Vineflower options for the renamed decompile
     "typecode_class_prefix": "",        # "L" when class names collide with primitive codes (i, b, c...)
+    "split_locals": False,              # split optimizer-reused local slots before decompiling (java/SplitLocals.java)
     "javac_opts": [],                   # extra javac options for the compile check
     "stubs": ["cldcapi11.jar", "midpapi20.jar", "nokiaui.jar"],
     "base_width": 0,

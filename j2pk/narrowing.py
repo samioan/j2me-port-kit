@@ -9,8 +9,9 @@ MORE i2b/i2s/i2c instructions than the original.
 This recompiles <id>/src and compares, per method, the number of each narrowing instruction with
 the original class files (methods are matched through docs/names.map).
 
-    j2pk narrowing
+    j2pk narrowing [--fix [--write]]
 
+--fix searches widens for the count findings (j2pk/narrowfix.py); --write adds them to tools/fixes.py.
 Exit status 1 if any method differs. A reported method needs an asserting WIDEN/PATCH entry in tools/build_reference.py
 that restores the int local, with this tool's output as the evidence. Findings checked and
 accepted as equivalent go in <id>/docs/narrowing_accepted.txt (one per line, reason after '  #');
@@ -25,12 +26,13 @@ from pathlib import Path
 
 from . import javatools
 OPS = ("i2b", "i2s", "i2c")
+NOOP_BEFORE = {"bastore": ("i2b", "i2s", "i2c"), "sastore": ("i2s", "i2c"), "castore": ("i2s", "i2c")}
 
 
 def methods(javap: Path, classpath: Path, cls: str):
     out = subprocess.run([str(javap), "-p", "-c", "-s", "-cp", str(classpath), cls], capture_output=True, text=True, check=True).stdout
     result, name, desc = {}, None, None
-    pending = None
+    pending = prev = None
     for line in out.splitlines():
         m = re.match(r"^  (?:[\w.$\[\]<>, ]+ )?([\w$<>]+)\((.*)\)(?: throws .*)?;$", line)
         if m:
@@ -49,6 +51,12 @@ def methods(javap: Path, classpath: Path, cls: str):
         m = re.match(r"^\s+\d+: (\w+)", line)
         if m and name and m.group(1) in OPS:
             result[(name, desc)][m.group(1)] += 1
+        # a narrowing right before an array store that keeps no more bits is a no-op (the store
+        # truncates anyway); old compilers and optimizers drop it, javac emits it for a source cast
+        if m and name and prev in NOOP_BEFORE.get(m.group(1), ()):
+            result[(name, desc)][prev] -= 1
+        if m:
+            prev = m.group(1)
         # calls into the game's own classes: an overload resolved differently shows up as a changed descriptor
         m = re.match(r"^\s+\d+: invoke\w+\s+#\d+(?:,\s*\d+)?\s+// (?:Interface)?Method ([\w$/]+\.)?\"?([\w$<>]+)\"?:(\S+)$", line)
         if m and name:
@@ -97,10 +105,12 @@ def resolve_calls(classpath: Path, javap: Path, names) -> dict:
 
 
 PACKAGE = ""  # package of the game's classes, set from port.json by findings()
+DETAILS = []  # (renamed class, rebuilt (name, descriptor), original counts, rebuilt counts) per count finding
 
 
 def findings(port) -> tuple[list, int]:
     global PACKAGE
+    DETAILS.clear()
     game = port.game
     PACKAGE = port.package
     pkg = PACKAGE + "." if PACKAGE else ""
@@ -148,10 +158,10 @@ def findings(port) -> tuple[list, int]:
             for (name, desc), counts in sorted(original.items()):
                 # Vineflower appends _ to members whose obfuscated name is a Java keyword (do -> do_).
                 candidates = [name] + renamed.get(name, []) + [name + "_"]
-                found = None
+                found = key = None
                 for c in candidates:
                     if (c, rename_desc(desc)) in rebuilt:
-                        found = rebuilt[(c, rename_desc(desc))]
+                        found, key = rebuilt[(c, rename_desc(desc))], (c, rename_desc(desc))
                         if c != name:
                             break
                 if found is None:
@@ -159,6 +169,7 @@ def findings(port) -> tuple[list, int]:
                     bad += 1
                 elif any(found[op] != counts[op] for op in OPS):
                     print(f"{new}.{name}{desc}: original {dict((k, counts[k]) for k in OPS if counts[k])} rebuilt {dict((k, found[k]) for k in OPS if found[k])}")
+                    DETAILS.append((new, key, {k: counts[k] for k in OPS}, {k: found[k] for k in OPS}))
                     bad += 1
                 if found is None:
                     continue
@@ -187,6 +198,9 @@ def accepted(port) -> set:
 
 
 def main(port, argv) -> int:
+    if "--fix" in argv:
+        from .narrowfix import main as fix
+        return fix(port, argv)
     report, bad = findings(port)
     ok = accepted(port)
     new = [l for l in report if l not in ok]

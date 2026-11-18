@@ -21,3 +21,8 @@ OVERLOADS: list[tuple[str, str, str, int]] = [
 # constants directly.
 COND_CASTS: list[tuple[str, int]] = [
 ]
+
+# (file, first line of the method, old, new): exact text, once inside that method.
+# `j2pk narrowing --fix --write` adds WIDEN and METHOD_PATCHES entries with their evidence.
+METHOD_PATCHES: list[tuple[str, str, str, str]] = [
+]

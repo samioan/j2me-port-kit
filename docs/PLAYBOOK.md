@@ -44,6 +44,17 @@ Exit: `j2pk config` shows the port.
 `names.map` (`kit/java/ChRenamer.java` on the class files' symbol tables), applies
 `tools/fixes.py`, and compile-checks `<id>/src` against the MIDP stubs.
 
+Automatic on every run (no per-game entry; each is the same program by construction):
+
+- `port.json` `"split_locals": true` (the template default; off for ports made before it): before
+  decompiling, `kit/java/SplitLocals.java` gives every value that shares a local slot with an
+  unrelated one its own slot (reaching definitions, ASM), and casts null receivers
+  (`aconst_null; invokevirtual`) to the member's owner. Optimizer slot reuse otherwise shows up as
+  dozens of type errors in one method. Log: `<id>/analysis/logs/split-locals.txt`.
+- a constructor Vineflower could not resugar around a lazy init is put back together;
+- a field named like a class its code uses statically (`g.a()` vs the field `g`) takes its type code;
+- `throws` is added where javac reports an unreported checked exception (and to callers, repeatedly).
+
 Compile errors are decompiler artifacts. `j2pk errors` groups them by method (most first);
 `j2pk method Class.name --bytecode` shows one method with its error lines marked beside the original
 bytecode. Fix each in `tools/fixes.py` with its bytecode evidence; never edit `src` or `decompiled`. The usual ones
@@ -65,6 +76,12 @@ you know them (canvas, MIDlet, sprite, sound, tables); `port.json` keeps the JAR
 
 `j2pk narrowing` recompiles `src` and compares each method's narrowing casts and call targets with
 the original class files. Every new finding is either a fix or an accepted line with a reason.
+Run `j2pk narrowing --fix --write` first: per finding it tries widening each byte/short/char local
+(alone, together with the locals it is assigned to, then in pairs) and casting the constants of a
+`(byte)(c ? K1 : K2)`, recompiles only that class, keeps what brings every count to the original,
+and writes the `WIDEN` / `METHOD_PATCHES` entries with the counts as evidence. Then `j2pk reference`
+and `j2pk narrowing` again; what it lists under "by hand" is yours. A narrowing right before an
+array store that truncates at least as much (`i2b; bastore`) is not counted: it is a no-op.
 
 Exit: compile check OK; `j2pk narrowing` 0 new findings.
 

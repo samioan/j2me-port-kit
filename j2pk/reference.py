@@ -27,6 +27,19 @@ from . import javatools
 from .config import KIT, game_module
 
 RENAMER_SRC = KIT / "java" / "ChRenamer.java"
+SPLITTER_SRC = KIT / "java" / "SplitLocals.java"
+
+
+def method_patch(text: str, fname: str, method: str, old: str, new: str) -> str:
+    """Replace `old` (exactly once) inside one method, the one whose header line is `method`."""
+    if text.count(method + "\n") != 1:
+        sys.exit(f"method patch: method line not unique in {fname}: {method.strip()!r}")
+    start = text.index(method + "\n")
+    end = text.find("\n   }\n", start)
+    body = text[start:end]
+    if body.count(old) != 1:
+        sys.exit(f"method patch: expected one {old!r} in {fname} {method.strip()!r}, found {body.count(old)}")
+    return text[:start] + body.replace(old, new) + text[end:]
 
 
 def widen(text: str, fname: str, method: str, decl: str) -> str:
@@ -60,7 +73,7 @@ def auto_names(classes: Path, javap: Path, class_prefix: str = "") -> list[str]:
     """
     tc = lambda d: type_code(d, class_prefix)  # noqa: E731
     lines = []
-    parents, declared = {}, {}
+    parents, declared, all_fields, statics = {}, {}, {}, {}
     for c in sorted(classes.rglob("*.class")):
         name = c.relative_to(classes).with_suffix("").as_posix()
         out = subprocess.run([str(javap), "-p", "-s", "-cp", str(classes), name.replace("/", ".")],
@@ -84,6 +97,11 @@ def auto_names(classes: Path, javap: Path, class_prefix: str = "") -> list[str]:
                 else:
                     fields[member].append(m.group(1))
                 pending = None
+        all_fields[name] = fields
+        code = subprocess.run([str(javap), "-c", "-p", "-cp", str(classes), name.replace("/", ".")],
+                              capture_output=True, text=True, check=True).stdout
+        statics[name] = set(re.findall(r"// (?:Field|Method) ([\w$/]+)\.[\w$<>]+:", "\n".join(
+            l for l in code.splitlines() if re.search(r": (?:get|put)static |: invokestatic ", l))))
         simple = name.rsplit("/", 1)[-1]
         for member, descs in fields.items():
             if len(descs) > 1:
@@ -91,6 +109,21 @@ def auto_names(classes: Path, javap: Path, class_prefix: str = "") -> list[str]:
         for (member, params), descs in methods.items():
             if len(descs) > 1:
                 lines += [f"method {simple}.{member}{d} {member}_{tc(d[d.index(')') + 1:])}" for d in descs]
+    # A field named like a class that its class (or a subclass) uses statically: javac reads `g.a()` as a
+    # call on the field `g`, not on class `g`. The field takes its type code.
+    for name in sorted(statics):
+        n, visible = name, {}
+        while n in all_fields:
+            for member, descs in all_fields[n].items():
+                visible.setdefault(member, (n, descs))
+            n = parents.get(n)
+        for owner in sorted(statics[name]):
+            hit = visible.get(owner.rsplit("/", 1)[-1])
+            if owner != name and owner in all_fields and hit and len(hit[1]) == 1:
+                decl, (d,) = hit
+                line = f"field {decl.rsplit('/', 1)[-1]}.{owner.rsplit('/', 1)[-1]}:{d} {owner.rsplit('/', 1)[-1]}_{tc(d)}"
+                if line not in lines:
+                    lines.append(line)
     # A subclass method with the parameters of an inherited one but another return type (it does not
     # override it in the bytecode; Java would require it to) is renamed the same way. And a subclass
     # method that overrides a renamed one (same name and descriptor) must take the same new name, or
@@ -187,7 +220,66 @@ def extract(port, jar: Path) -> None:
     print(f"extracted {jar.name} -> {out.relative_to(port.root)}", flush=True)
 
 
+# `T v = new T; <statements> v./* $VF: Unable to resugar constructor */<init>(args);`: the bytecode
+# allocates before statements (a lazy init) and constructs after them. Nothing can touch an
+# unconstructed object, so allocating at the construction is the same program.
+_UNRESUGARED = re.compile(r"^([ \t]*)([\w.$]+(?:<[^\n;]*>)?) (\w+) = new ([\w.$]+);\n((?:(?![ \t]*\3\.)[^\n]*\n)*?)"
+                          r"[ \t]*\3\./\* \$VF: Unable to resugar constructor \*/<init>\(([^\n]*)\);$", re.M)
+
+
+def resugar_constructors(texts: dict) -> int:
+    total = 0
+    for name, text in texts.items():
+        texts[name], n = _UNRESUGARED.subn(lambda m: f"{m[5]}{m[1]}{m[2]} {m[3]} = new {m[4]}({m[6]});", text)
+        total += n
+    return total
+
+
+_UNREPORTED = re.compile(r"^(.*\.java):(\d+): error: unreported exception ([\w.$]+); must be caught or declared to be thrown", re.M)
+_METHOD_HEAD = re.compile(r"^   [^\s=;][^=;]*\)( throws [\w.$, ]+)? \{$")
+
+
+# The checked exceptions of CLDC/MIDP by simple name (javac's message gives no package).
+_CHECKED = {**{e: "java.io." + e for e in ("IOException", "EOFException", "InterruptedIOException",
+                                          "UnsupportedEncodingException", "UTFDataFormatException")},
+            **{e: "javax.microedition.rms." + e for e in ("RecordStoreException", "RecordStoreFullException",
+                                                         "RecordStoreNotFoundException", "RecordStoreNotOpenException",
+                                                         "InvalidRecordIDException")},
+            "MediaException": "javax.microedition.media.MediaException",
+            "MIDletStateChangeException": "javax.microedition.midlet.MIDletStateChangeException",
+            "ConnectionNotFoundException": "javax.microedition.io.ConnectionNotFoundException"}
+
+
+def add_throws(src: Path, javac_output: str) -> int:
+    """Checked exceptions are a compile-time rule the bytecode does not carry: add `throws X` to each
+    method javac names (the same program). Returns the number of methods changed."""
+    wanted = defaultdict(set)
+    for path, line, exc in _UNREPORTED.findall(javac_output):
+        lines = Path(path).read_text(encoding="utf-8").split("\n")
+        i = int(line) - 1
+        while i >= 0 and not _METHOD_HEAD.match(lines[i]):
+            i -= 1
+        if i >= 0:
+            wanted[(path, i)].add(exc)
+    files = defaultdict(dict)
+    for (path, i), excs in wanted.items():
+        files[path][i] = excs
+    for path, heads in files.items():
+        p = Path(path)
+        lines = p.read_text(encoding="utf-8").split("\n")
+        imports = set(re.findall(r"^import ([\w.$]+);$", "\n".join(lines), re.M))
+        for i, excs in heads.items():
+            names = sorted(next((q for q in imports if q.endswith("." + e)), _CHECKED.get(e, e)) for e in excs)
+            head = lines[i][:-2]
+            m = _METHOD_HEAD.match(lines[i])
+            lines[i] = head + (", " if m.group(1) else " throws ") + ", ".join(names) + " {"
+        p.write_text("\n".join(lines), encoding="utf-8", newline="\n")
+    return len(wanted)
+
+
 def apply_fixes(port, texts: dict) -> None:
+    if n := resugar_constructors(texts):
+        print(f"resugared {n} constructor(s) split around other statements", flush=True)
     fx = game_module(port, "fixes")
     if fx is None:
         return
@@ -197,6 +289,8 @@ def apply_fixes(port, texts: dict) -> None:
         texts[fname] = texts[fname].replace(old, new)
     for fname, method, decl in getattr(fx, "WIDEN", []):
         texts[fname] = widen(texts[fname], fname, method, decl)
+    for fname, method, old_text, new_text in getattr(fx, "METHOD_PATCHES", []):
+        texts[fname] = method_patch(texts[fname], fname, method, old_text, new_text)
     for fname, count in getattr(fx, "COND_CASTS", []):
         texts[fname], done = re.subn(r"\((short|byte)\)\(([^()?:]+(?:\([^()]*\))?) \? (-?\d+) : (-?\d+)\)",
                                      r"\2 ? (\1)\3 : (\1)\4", texts[fname])
@@ -238,6 +332,11 @@ def main(port, argv) -> int:
             dest = classes / c.relative_to(port.extracted)
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(c, dest)
+        if port.split_locals:
+            cp = sep.join(str(j) for j in javatools.asm())
+            run([javac, "-nowarn", "-d", tool, "-cp", cp, SPLITTER_SRC])
+            port.logs.mkdir(parents=True, exist_ok=True)
+            run([java, "-cp", f"{cp}{sep}{tool}", "SplitLocals", classes, classes, port.logs / "split-locals.txt"])
         run([java, "-jar", vf, "-log=WARN", classes, raw])
         run([javac, "-d", tool, "-cp", vf, RENAMER_SRC])
         merged = tmp / "names.map"
@@ -265,9 +364,13 @@ def main(port, argv) -> int:
             print(f"wrote {len(texts)} files -> {out.relative_to(port.root)}", flush=True)
         build = tmp / "build"
         build.mkdir()
-        r = subprocess.run([str(c) for c in [javac, "-nowarn", "-proc:none", "-encoding", "UTF-8", "--release", "8",
-                            *port.javac_opts, "-cp", javatools.classpath(port.stubs), "-d", build,
-                            *sorted(port.src.rglob("*.java"))]], capture_output=True, text=True)
+        for _ in range(10):
+            r = subprocess.run([str(c) for c in [javac, "-nowarn", "-proc:none", "-encoding", "UTF-8", "--release", "8",
+                                *port.javac_opts, "-cp", javatools.classpath(port.stubs), "-d", build,
+                                *sorted(port.src.rglob("*.java"))]], capture_output=True, text=True)
+            if r.returncode == 0 or not (n := add_throws(port.src, r.stdout + r.stderr)):
+                break
+            print(f"added throws to {n} method(s) the bytecode lets throw checked exceptions", flush=True)
         if r.returncode != 0:
             log = port.logs / "compile-errors.txt"
             log.write_text(r.stdout + r.stderr, encoding="utf-8")

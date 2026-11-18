@@ -26,6 +26,7 @@ the first change. **Where this port stands is `PORT_STATUS.md`; read it first an
     python kit/j2pk.py help                 every command
     python kit/j2pk.py reference            JAR -> @@ID@@/decompiled -> @@ID@@/src (renamed, fixed, compile-checked)
     python kit/j2pk.py narrowing            narrowing casts / call targets vs the class files
+    python kit/j2pk.py narrowing --fix --write   search and write the WIDEN/METHOD_PATCHES entries
     python kit/j2pk.py translate            @@ID@@/src (+ port patches) -> @@ID@@/port/gen
     @@ID@@\port\build.bat [Debug|Release]    native build and data-free tests
     python kit/j2pk.py oracle               original class files vs the built engine
@@ -44,7 +45,7 @@ the first change. **Where this port stands is `PORT_STATUS.md`; read it first an
 | Path | What |
 |---|---|
 | `port.json` | id, JAR identity, emitted classes, widths, the oracle's description of the game |
-| `tools/fixes.py` | asserting decompiler fixes (PATCHES, WIDEN, OVERLOADS, COND_CASTS) |
+| `tools/fixes.py` | asserting decompiler fixes (PATCHES, WIDEN, OVERLOADS, COND_CASTS, METHOD_PATCHES) |
 | `tools/scenarios.py` | the oracle's system properties and scripted key input |
 | `tools/port_patches.py`, `tools/port_java/` | desktop patches and added port classes |
 | `tools/oracle/` | optional OracleHooks.java (per-game oracle code) |
