@@ -99,7 +99,7 @@ a { color: var(--accent); }
   <h1>J2ME Port Kit Plan</h1>
   <p class="lede">Move what your J2ME ports share into one toolkit, put the lessons into Claude skills, and give the pipeline one command-line tool with short output. The scope is 16 games in 10 repos: everything on GitHub plus the four local Prince of Persia ports. Each step lists the files it touches and the check that has to pass before the next step starts.</p>
   <div class="statusline">
-    <span>Status: <b id="overall">Phase 0–1 in progress</b></span>
+    <span>Status: <b id="overall">Phase 2 done for the pilot; Phase 3 next</b></span>
     <span>Pilot game: <b>The Two Thrones</b></span>
     <span>Updated <b>2026-11-18</b></span>
   </div>
@@ -191,28 +191,29 @@ a { color: var(--accent); }
 </section>
 
 <section>
-  <div class="phase-head"><span class="phase-no">0</span><h2>Rescue the session tools</h2><span class="chip doing">in progress</span></div>
+  <div class="phase-head"><span class="phase-no">0</span><h2>Rescue the session tools</h2><span class="chip done">done</span></div>
   <p>The debugging tools that found the hardest bugs exist only in this session's scratchpad, which can be cleared at any time.</p>
   <ol class="steps">
-    <li data-id="0.1"><div class="step-body"><p>Create the kit repo, commit an empty skeleton with a README.</p><p class="exit"><code>git log</code> in the kit shows the first commit.</p></div><span class="chip doing">doing</span></li>
-    <li data-id="0.2"><div class="step-body"><p>Copy these into <code>dev/</code> unchanged, each with a one-line header saying what it does: <code>auto_widen.py</code>, <code>castctx.sh</code>, <code>showm.py</code>, <code>errmeth.py</code>, <code>errlines.py</code>, <code>trace_cmp.py</code> + <code>TickTrace.java</code>, <code>ref_oracle.py</code>, <code>ref_oracle_dbg.py</code>, <code>instr.py</code>, <code>opdiff.py</code>, <code>narrow_locals.py</code>, <code>add_autonames.py</code>, <code>clone_from.py</code>, <code>clone_repo.py</code>, <code>gen_docs.py</code>, <code>ppm2png.py</code>, <code>sim.py</code>. Move <code>tt_docs.json</code> and <code>fs_docs.json</code> into their game repos as <code>&lt;id&gt;/docs/docs.json</code>.</p><p class="exit">Each file is in the kit's second commit; the docs JSON files are in the TT and FS repos.</p></div><span class="chip doing">doing</span></li>
+    <li data-id="0.1"><div class="step-body"><p>Create the kit repo, commit an empty skeleton with a README.</p><p class="exit"><code>git log</code> in the kit shows the first commit.</p></div><span class="chip done">done</span></li>
+    <li data-id="0.2"><div class="step-body"><p>Copy these into <code>dev/</code> unchanged, each with a one-line header saying what it does: <code>auto_widen.py</code>, <code>castctx.sh</code>, <code>showm.py</code>, <code>errmeth.py</code>, <code>errlines.py</code>, <code>trace_cmp.py</code> + <code>TickTrace.java</code>, <code>ref_oracle.py</code>, <code>ref_oracle_dbg.py</code>, <code>instr.py</code>, <code>opdiff.py</code>, <code>narrow_locals.py</code>, <code>add_autonames.py</code>, <code>clone_from.py</code>, <code>clone_repo.py</code>, <code>gen_docs.py</code>, <code>ppm2png.py</code>, <code>sim.py</code>. Move <code>tt_docs.json</code> and <code>fs_docs.json</code> into their game repos as <code>&lt;id&gt;/docs/docs.json</code>.</p><p class="exit">Each file is in the kit's second commit; the docs JSON files are in the TT and FS repos.</p></div><span class="chip done">done</span></li>
   </ol>
 </section>
 
 <section>
-  <div class="phase-head"><span class="phase-no">1</span><h2>Baseline the pilot</h2><span class="chip next">next</span></div>
+  <div class="phase-head"><span class="phase-no">1</span><h2>Baseline the pilot</h2><span class="chip done">done</span></div>
   <p>Record what "unchanged" means for The Two Thrones before anything moves.</p>
   <ol class="steps">
-    <li data-id="1.1"><div class="step-body"><p>Hash every file in <code>tt/src</code>, <code>tt/decompiled</code> and <code>tt/port/gen</code> into <code>baseline.json</code> (kept outside git).</p><p class="exit">The hashes are stable across two runs of <code>build_reference.py</code> and <code>gen_port.py</code>.</p></div><span class="chip next">next</span></li>
-    <li data-id="1.2"><div class="step-body"><p>Time each stage: reference build, narrowing check, translation, Debug build, Release build, oracle, replay. Record the times in the log below.</p><p class="exit">Oracle 12,073 ticks identical, replay 0 mismatches, <code>check_dist.ps1</code> passes.</p></div><span class="chip next">next</span></li>
+    <li data-id="1.1"><div class="step-body"><p>Hash every file in <code>tt/src</code>, <code>tt/decompiled</code> and <code>tt/port/gen</code> into <code>baseline.json</code> (kept outside git).</p><p class="exit">The hashes are stable across two runs of <code>build_reference.py</code> and <code>gen_port.py</code>.</p></div><span class="chip done">done</span></li>
+    <li data-id="1.2"><div class="step-body"><p>Time each stage: reference build, narrowing check, translation, Debug build, Release build, oracle, replay. Record the times in the log below.</p><p class="exit">Oracle 12,073 ticks identical, replay 0 mismatches, <code>check_dist.ps1</code> passes.</p></div><span class="chip done">done</span></li>
   </ol>
 </section>
 
 <section>
-  <div class="phase-head"><span class="phase-no">2</span><h2>Move the shared code verbatim</h2><span class="chip later">later</span></div>
+  <div class="phase-head"><span class="phase-no">2</span><h2>Move the shared code verbatim</h2><span class="chip doing">pilot done</span></div>
   <ol class="steps">
-    <li data-id="2.1"><div class="step-body"><p>For every file in the identical and near-identical groups, diff all four copies. Take the superset (usually Forgotten Sands or The Two Thrones). Note any copy-specific line and whether the superset still covers that game.</p><p class="exit">A merge note per file in the kit's <code>CHANGES.md</code>; no game-specific string left in a kit file.</p></div><span class="chip later">later</span></li>
-    <li data-id="2.2"><div class="step-body"><p>Add the kit to TT as a submodule. Point TT's CMake and tool scripts at <code>kit/runtime</code>, <code>kit/launcher</code>, <code>kit/java</code>, and delete TT's copies.</p><p class="exit">The Phase 1 checks: identical hashes, Debug and Release builds, launcher smoke test, oracle, replay, package check.</p></div><span class="chip later">later</span></li>
+    <li data-id="2.1"><div class="step-body"><p>For every file in the identical and near-identical groups, diff all four copies. Take the superset (usually Forgotten Sands or The Two Thrones). Note any copy-specific line and whether the superset still covers that game.</p><p class="exit">A merge note per file in the kit's <code>CHANGES.md</code>; no game-specific string left in a kit file.</p></div><span class="chip done">runtime, launcher</span></li>
+    <li data-id="2.2"><div class="step-body"><p>Add the kit to TT as a submodule. Point TT's CMake and tool scripts at <code>kit/runtime</code>, <code>kit/launcher</code>, <code>kit/java</code>, and delete TT's copies.</p><p class="exit">The Phase 1 checks: identical hashes, Debug and Release builds, launcher smoke test, oracle, replay, package check.</p></div><span class="chip done">done</span></li>
+    <li data-id="2.3"><div class="step-body"><p>Rename the runtime namespace <code>pop</code> and the <code>POP_</code> macros to neutral names in J2Cpp, the runtime, the launcher and the glue. This is a deliberate change, so the hash check is replaced by: the generated tree is identical after the same rename is applied to the baseline, and the oracle and replay results are unchanged. Soul of Darkness (<code>namespace sod</code>) can join only after this step.</p><p class="exit">TT oracle 12,073 identical, replay 0 mismatches, a fresh clone builds.</p></div><span class="chip next">next</span></li>
   </ol>
 </section>
 
@@ -347,6 +348,9 @@ a { color: var(--accent); }
   <div class="log" id="log">
     <div><time>2026-11-18</time><span>Plan written. Measured file overlap across the four repos (table above). Found CI drift in TT (artifact name and comment copied from SoT).</span></div>
     <div><time>2026-11-18</time><span>Widened the scope to every port on GitHub (Soul of Darkness, God of War: Betrayal, Ratchet &amp; Clank ×2, TES Travels ×3, Shadowkey) and local Dungeon Hunter 2. Measured their overlap with the kit and added three kit layers, phase 5b and the approaches reference.</span></div>
+    <div><time>2026-11-18</time><span>Phase 0: kit repo created with 20 rescued tools (<code>dev/README.md</code> lists which still hard-code paths); docs JSON moved into the TT, FS and WW repos.</span></div>
+    <div><time>2026-11-18</time><span>Phase 1, TT baseline (seconds): reference 10.1, narrowing 6.9, translate 3.0, Debug 9.0, Release 7.9, oracle 18.8 (12,073 ticks), replay 0 mismatches at 352 and 740, package 7.9. Hashes stable across two runs. Narrowing's 5 findings went into <code>tt/docs/narrowing_accepted.txt</code>, and the gate now fails only on new findings. Found the ROADMAP contradicting itself (5 findings vs "0 findings").</span></div>
+    <div><time>2026-11-18</time><span>Phase 2, TT: runtime, <code>host_zip</code>, launcher and smoke test now come from <code>kit/</code> (submodule). The launcher's names come from four new <code>game_identity.h</code> values. All gates pass, and a fresh clone with no data builds and passes its tests. Also fixed CI drift (artifact name, widths), doubled backslashes in paths, and setup now initializes the submodule. SoT has three runtime differences to settle when it moves (see the kit's <code>CHANGES.md</code>).</span></div>
   </div>
 </section>
 </div>
