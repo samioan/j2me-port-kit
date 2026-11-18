@@ -8,7 +8,9 @@ Steps: copy <id>/src/*.java to a scratch directory, apply the asserting port pat
 tools/port_patches.py (every entry must match its stated number of times), add kit/java/port
 (PortNative) and tools/port_java (same names replace the kit's),
 compile-check against the MIDP stubs, then translate the classes in port.json's "emit" (+ port
-classes) to C++17 with kit/java/J2Cpp.java.
+classes) to C++17 with kit/java/J2Cpp.java (compiled once per version into the tool cache).
+Only the files whose content changed are written, so Ninja rebuilds only what they affect; the
+result is byte-identical to writing every file.
 
 The reference tree <id>/src is never modified. <id>/port/gen is generated; do not edit it.
 """
@@ -27,6 +29,40 @@ EXPORTS = [f"--add-exports=jdk.compiler/com.sun.tools.javac.{p}=ALL-UNNAMED" for
 
 def run(cmd, **kw):
     return subprocess.run([str(c) for c in cmd], check=True, **kw)
+
+
+def j2cpp_classes(javac) -> Path:
+    """J2Cpp compiled once per version of J2Cpp.java (javac on it costs about a second per run)."""
+    import hashlib
+    source = KIT / "java" / "J2Cpp.java"
+    key = hashlib.sha256(source.read_bytes()).hexdigest()[:16]
+    dest = javatools.cache() / "j2cpp" / key
+    if not (dest / "J2Cpp.class").exists():
+        tmp = dest.with_name(key + ".tmp")
+        shutil.rmtree(tmp, ignore_errors=True)
+        tmp.mkdir(parents=True)
+        run([javac, *EXPORTS, "-nowarn", "-d", tmp, source])
+        shutil.rmtree(dest, ignore_errors=True)
+        tmp.rename(dest)
+    return dest
+
+
+def sync_tree(staging: Path, out: Path):
+    """Make out/*.cpp|*.h equal to staging; files whose bytes are unchanged are not rewritten, so
+    they keep their timestamps and Ninja does not rebuild them. Returns (changed, removed) names."""
+    changed, removed = [], []
+    new = {f.name for f in staging.iterdir()}
+    for old in list(out.glob("*.cpp")) + list(out.glob("*.h")):
+        if old.name not in new:
+            old.unlink()
+            removed.append(old.name)
+    for f in sorted(staging.iterdir()):
+        dest = out / f.name
+        data = f.read_bytes()
+        if not dest.exists() or dest.read_bytes() != data:
+            dest.write_bytes(data)
+            changed.append(f.name)
+    return changed, removed
 
 
 def class_names(port) -> dict:
@@ -102,9 +138,8 @@ def main(port, argv) -> int:
     classpath = javatools.classpath(port.stubs)
     with tempfile.TemporaryDirectory(prefix="pop_port_") as tmp:
         tmp = Path(tmp)
-        work, tool = tmp / "src", tmp / "tool"
+        work = tmp / "src"
         work.mkdir()
-        tool.mkdir()
         texts = {p.name: p.read_text(encoding="utf-8") for p in sorted(src.glob("*.java"))}
         extra = []
         if not vanilla:
@@ -122,15 +157,15 @@ def main(port, argv) -> int:
                     extra.append(path.stem)
         for name, text in texts.items():
             (work / name).write_text(text, encoding="utf-8", newline="\n")
-        run([javac, *EXPORTS, "-nowarn", "-d", tool, KIT / "java" / "J2Cpp.java"])
+        tool = j2cpp_classes(javac)
         emit = ",".join([*extra, EMIT])
         out.mkdir(parents=True, exist_ok=True)
         staging = tmp / "gen"
         run([java, *EXPORTS, "-cp", tool, "J2Cpp", classpath, staging, emit, *sorted(work.glob("*.java"))])
         (staging / "game_port.h").write_text(port_header(port), encoding="utf-8", newline="\n")
-        for old in list(out.glob("*.cpp")) + list(out.glob("*.h")):
-            old.unlink()
-        for f in sorted(staging.iterdir()):
-            shutil.copyfile(f, out / f.name)
-        print(f"wrote {len(list(staging.iterdir()))} files -> {out.relative_to(ROOT)}")
+        changed, removed = sync_tree(staging, out)
+        total = len(list(staging.iterdir()))
+        print(f"wrote {len(changed)} of {total} files -> {out.relative_to(ROOT)}"
+              + (f" ({', '.join(changed[:6])}{' ...' if len(changed) > 6 else ''})" if 0 < len(changed) < total else "")
+              + (f"; removed {len(removed)}" if removed else ""))
     return 0
