@@ -31,9 +31,10 @@ Ref<Class> Object::getClass() { return jnew<Class>(); }
 
 Ref<String> jstr(const char16_t* literal) { return jnew<String>(std::u16string(literal)); }
 Ref<String> jstr(const std::u16string& value) { return jnew<String>(value); }
-Ref<String> jlit(const char16_t* literal) {
+Ref<String> jlit(const char16_t* literal) { return jlit(literal, std::char_traits<char16_t>::length(literal)); }
+Ref<String> jlit(const char16_t* literal, std::size_t length) {
     static std::map<std::u16string, Ref<String>> pool;
-    std::u16string key(literal);
+    std::u16string key(literal, length);
     auto it = pool.find(key);
     if (it != pool.end()) return it->second;
     Ref<String> s = jnew<String>(key);

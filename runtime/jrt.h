@@ -282,6 +282,7 @@ struct String : Object {
 
 Ref<String> jstr(const char16_t* literal);
 Ref<String> jlit(const char16_t* literal); // interned, like Java string literals (the game compares with ==)
+Ref<String> jlit(const char16_t* literal, std::size_t length); // a literal holding \0
 Ref<String> jstr(const std::u16string& value);
 Ref<String> jstr(const std::string& ascii);
 Ref<String> jstr(jint v);

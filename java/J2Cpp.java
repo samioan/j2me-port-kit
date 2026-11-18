@@ -769,9 +769,12 @@ public final class J2Cpp {
             else if (c == '\r') sb.append("\\r");
             else if (c == '\t') sb.append("\\t");
             else if (c >= 32 && c < 127) sb.append(c);
-            else sb.append(String.format("\\u%04x\" u\"", (int) c));
+            // a hex escape holds any UTF-16 unit (\\u may not name controls or surrogates); the
+            // literal ends there so a following hex digit is not read into it
+            else sb.append(String.format("\\x%04x\" u\"", (int) c));
         }
-        return sb.append("\")").toString();
+        // a \0 inside would end a C string: pass the length (Java strings may hold any char)
+        return s.indexOf('\0') >= 0 ? sb.append("\", ").append(s.length()).append(")").toString() : sb.append("\")").toString();
     }
 
     String arrayInit(JCNewArray n, Type arrayType) {
