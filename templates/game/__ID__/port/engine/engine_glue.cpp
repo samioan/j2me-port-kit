@@ -95,7 +95,7 @@ void shutdown() {
 double tickSeconds() { return sched::tickSeconds(); }
 
 // TODO: the canvas's state field (port.json oracle.state) and the state(s) that are gameplay.
-int gameState() { return g_started ? 0 : -1; }
+int gameState() { return g_started ? portState() : -1; } // port.json oracle.state (gen/game_port.h)
 int levelIndex() { return -1; }
 bool inGameplay() { return false; }
 int inputContext() { return inGameplay() ? 1 : 0; }

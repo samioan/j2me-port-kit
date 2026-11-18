@@ -110,6 +110,21 @@ def port_header(port) -> str:
     if o.get("midlet") and o.get("canvas"):
         lines += ["", f"using PortMidlet = {names.get(o['midlet'], o['midlet'])};",
                   f"using PortCanvas = {names.get(o['canvas'], o['canvas'])};"]
+        # port.json oracle.state (original names, the canvas's static int; the first that exists):
+        # the glue's gameState(), the trace's third column on both sides
+        state = None
+        merged = port.analysis / "names.merged.map"
+        fields = {}
+        for line in (merged.read_text(encoding="utf-8").splitlines() if merged.exists() else []):
+            p = line.split()
+            if len(p) == 3 and p[0] == "field" and p[1].startswith(o["canvas"] + ".") and p[1].endswith(":I"):
+                fields[p[1][len(o["canvas"]) + 1:-2]] = p[2]
+        wanted = o.get("state") or []
+        for name in (wanted.split("|") if isinstance(wanted, str) else wanted):
+            state = fields.get(name, name)
+            break
+        lines += ["", "// port.json oracle.state: the game's state field (EngineOracle's trace column 3).",
+                  f"inline jint portState() {{ return {f'PortCanvas::{state}' if state else '0'}; }}"]
     if o.get("classes"):
         canvas = names.get(o["canvas"], o["canvas"])
         lines += ["", "// The state fingerprint, in EngineOracle's order.",
