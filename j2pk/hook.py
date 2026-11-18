@@ -19,8 +19,10 @@ TMP = re.compile(r"(?:^|[\s\"'=(:;|&>])/tmp(?:/|\b)")
 
 def tell(reason: str, event: str = "PostToolUse") -> None:
     """PostToolUse reads decision/reason; PostToolUseFailure takes additionalContext."""
-    out = {"decision": "block", "reason": reason} if event == "PostToolUse" else {}
-    out["hookSpecificOutput"] = {"hookEventName": event, "additionalContext": reason}
+    if event == "PostToolUse":
+        out = {"decision": "block", "reason": reason}
+    else:
+        out = {"hookSpecificOutput": {"hookEventName": event, "additionalContext": reason}}
     print(json.dumps(out))
 
 
