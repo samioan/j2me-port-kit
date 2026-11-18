@@ -90,6 +90,10 @@ def port_header(port) -> str:
              "// a class that is not initialized yet (the usual case: none reads another's statics).",
              "inline void portClinitAll() {"]
     lines += [f"    {names.get(c, c)}::clinit();" for c in port.emit]
+    # then the port's own classes (tools/port_java: PortConfig, PortMenu...), which read the game's
+    port_classes = sorted(p.stem for p in (port.tools / "port_java").glob("*.java")
+                          if p.stem not in port.emit and p.stem not in port.native_stubs)
+    lines += [f"    {c}::clinit();" for c in port_classes]
     lines += ["}"]
     # Runnables: the emitted classes whose source implements Runnable (the generated classes share
     # no run() base, so a started thread is dispatched by type).
