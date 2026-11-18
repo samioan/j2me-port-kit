@@ -169,9 +169,14 @@ Desktop features are `tools/port_patches.py` (asserting text patches on a copy o
   rectangle actors are culled against, the tile buffer and its blits. Menus and HUD stay at the
   original width, centred; fill the sides (`PortNative.sides`).
 - Smooth motion: `PortNative.layerWorld/layerTiles/layerActor/layerScreen` label draw calls so the
-  host can interpolate between ticks; they never change state. `j2pk verify`'s replay gate checks
+  host can interpolate between ticks; they never change state. Register every scrolling ring buffer
+  with `PortNative.tileBuffer(image, w, h)` (any number: Blood+'s parallax layers each have one) so
+  shifted blits wrap; label actors with `layerActor(actor, screenX, screenY)` and return to
+  `layerWorld` after each. Gate the labels on the host's interpolation setting. `j2pk verify`'s replay gate checks
   that interpolation reproduces every tick exactly.
-- In-game PC options: a port menu entry and state calling `PortNative.setting*` (see a finished
+- In-game PC options: a port menu entry and state calling `PortNative.setting*` (an entry the game
+  hides anyway can become it, as Blood+'s menu item 9; `options.optionsMenu`, never in the oracle).
+  The port's own classes are initialized by `portClinitAll()` after the game's (see a finished
   port's `PortMenu.java` for the pattern; it must use the game's own fonts).
 
 Exit: `j2pk verify` all gates.
