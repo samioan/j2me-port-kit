@@ -8,6 +8,7 @@ from .script import write_script
 
 def check_engine_ns(port):
     sc = game_module(port, "scenarios")
-    return SimpleNamespace(CHECKS=port.tools / "reference_checks", STUBS=javatools.cache() / "midp-stubs",
-                           EXTRACTED=port.extracted, rewrite_system=oracle.rewrite_system,
-                           write_script=write_script, scenario=sc.scenario, SYS_PROPS=sc.SYS_PROPS)
+    return SimpleNamespace(STUBS=javatools.cache() / "midp-stubs", EXTRACTED=port.extracted,
+                           compile_oracle=lambda adapter, tool: oracle.compile_oracle(port, adapter, tool),
+                           rewrite_system=oracle.rewrite_system, write_script=write_script, scenario=sc.scenario,
+                           SYS_PROPS={**oracle.oracle_props(port.oracle), **sc.SYS_PROPS})

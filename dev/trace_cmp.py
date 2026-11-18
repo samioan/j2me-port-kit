@@ -30,8 +30,7 @@ with tempfile.TemporaryDirectory() as t:
     adapter, tool, raw, ref, orig, data, tt = (t / x for x in ("adapter", "tool", "raw", "ref", "orig", "data", "tt"))
     for d in (adapter, tool, raw, ref, orig, data, tt):
         d.mkdir()
-    subprocess.run([str(javac), "-nowarn", "-d", str(adapter), *map(str, (ce.CHECKS / "engine_adapter").rglob("*.java"))], check=True)
-    subprocess.run([str(javac), "-nowarn", "-cp", str(adapter), "-d", str(tool), str(ce.CHECKS / "EngineOracle.java")], check=True)
+    ce.compile_oracle(adapter, tool)
     subprocess.run([str(javac), "-nowarn", "-d", str(tt), str(here / "TickTrace.java")], check=True)
     cp = ";".join(str(j) for j in ce.STUBS.glob("*.jar"))
     subprocess.run([str(javac), "-nowarn", "-proc:none", "--release", "8", "-g", "-cp", cp, "-d", str(raw),

@@ -312,7 +312,7 @@ games use, shared by the four ports.
 ## Equivalence with the original bytecode
 
 `python tools/check_engine.py` runs the **original class files** on a JVM
-(`tools/reference_checks/EngineOracle.java`, drawing stubbed out by `engine_adapter/`) and the
+(`kit/oracle/EngineOracle.java`, drawing stubbed out by `kit/oracle/adapter/`) and the
 built `{E[:-4]}_check.exe` side by side with the same key script, clock and random seed, and after
 every tick compares a fingerprint of every static field of the game's classes, the canvas and every
 game object held in static fields. The oracle's copies of the original classes have their

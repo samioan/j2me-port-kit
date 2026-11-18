@@ -10,6 +10,7 @@ Paths are derived from the repo root and the id, the layout every port shares:
     <root>/tools/port_patches.py       desktop patches (PORT_PATCHES)
     <root>/tools/port_java/            port classes added before translation
     <root>/tools/scenarios.py          the oracle's system properties and key scripts
+    <root>/tools/oracle/               optional OracleHooks.java and adapter overrides
     <root>/kit/                        this kit (a submodule)
 """
 import json
@@ -31,7 +32,10 @@ DEFAULTS = {
     "base_width": 0,
     "wide_width": 0,                    # the wide width the gates check (replay)
     "check_exe": None,                  # default: pop_<id>_check.exe
+    "oracle": {},                       # EngineOracle's game description (kit/oracle/EngineOracle.java)
 }
+
+ORACLE_KEYS = {"classes", "object_classes", "midlet", "canvas", "state", "pointer", "stop_on_destroy", "threads"}
 
 
 @dataclass
@@ -120,6 +124,9 @@ def load(root: Path | None = None) -> Port:
     unknown = set(data) - set(DEFAULTS) - {"id", "title", "jar", "sha256", "build", "$comment"}
     if unknown:
         raise SystemExit(f"port.json: unknown key(s) {sorted(unknown)}")
+    bad = set(data.get("oracle", {})) - ORACLE_KEYS
+    if bad:
+        raise SystemExit(f"port.json: unknown oracle key(s) {sorted(bad)}")
     return Port(root=root, data=data)
 
 

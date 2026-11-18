@@ -1,0 +1,138 @@
+package oracle;
+
+import java.util.concurrent.Semaphore;
+import javax.microedition.lcdui.Canvas;
+import javax.microedition.lcdui.Graphics;
+
+/**
+ * Stands in for java.lang.Thread inside the original class files (j2pk oracle rewrites the
+ * class reference) and schedules the game thread exactly like the native glue (engine_glue.cpp):
+ * yield() advances the clock 1 ms, sleep(n) max(n, 1) ms; serviceRepaints() paints and ends the
+ * tick, a pending repaint() is painted (and ends the tick) at the next yield/sleep, and 100 ms of
+ * clock without a paint ends a tick too. Between ticks the game thread waits for the driver.
+ *
+ * Other threads the game starts, by -Doracle.threads (port.json oracle.threads):
+ *   services (default): each is a service thread. At each tick end, in the order they were started,
+ *     each runs until its next sleep/yield (one slice), which does not advance the clock. The native
+ *     glue gives its service fibers the same slices. The game thread is the canvas's own Runnable.
+ *   hook: they are recorded in `others` and never run; the game's OracleHooks.boundaryHook services
+ *     them at tick ends, as the native glue does. The game thread is the first one started.
+ */
+public class OracleThread {
+    public static Runnable target;
+    public static Canvas canvas;
+    public static Graphics graphics;
+    public static boolean repaintPending;
+    public static long boundary = OracleSyst.now;
+    public static final Semaphore toGame = new Semaphore(0), toHost = new Semaphore(0);
+    private Runnable runnable;
+
+    public OracleThread() {}
+    public OracleThread(Runnable r) { runnable = r; }
+    /** Other threads the game starts (the native glue services them at tick ends, see boundaryHook). */
+    public static final java.util.List<Runnable> others = new java.util.ArrayList<>();
+    /** Runs at every tick end, before the driver resumes: game-specific service of other threads. */
+    public static Runnable boundaryHook;
+    static final class Service {
+        final Semaphore go = new Semaphore(0), done = new Semaphore(0);
+        volatile boolean finished;
+    }
+    static final java.util.List<Service> services = new java.util.ArrayList<>();
+    static final ThreadLocal<Service> current = new ThreadLocal<>();
+
+    static final boolean HOOK = "hook".equals(System.getProperty("oracle.threads"));
+
+    public void start() {
+        if (HOOK) {
+            if (target == null) target = runnable;
+            else others.add(runnable);
+            return;
+        }
+        // the game thread is the canvas's own (others may be started before it)
+        if (target == null && runnable instanceof Canvas) {
+            target = runnable;
+            return;
+        }
+        others.add(runnable);
+        final Service s = new Service();
+        final Runnable r = runnable;
+        java.lang.Thread t = new java.lang.Thread(() -> {
+            s.go.acquireUninterruptibly();
+            current.set(s);
+            try {
+                r.run();
+            } catch (Throwable e) {
+                // an uncaught exception ends only that thread
+            }
+            s.finished = true;
+            s.done.release();
+        });
+        t.setDaemon(true);
+        t.start();
+        services.add(s);
+    }
+
+    /** A service thread's sleep/yield: its slice ends. */
+    static boolean serviceBlock() {
+        Service s = current.get();
+        if (s == null) return false;
+        s.done.release();
+        s.go.acquireUninterruptibly();
+        return true;
+    }
+
+    static void runServices() {
+        for (Service s : new java.util.ArrayList<>(services)) {
+            if (s.finished) continue;
+            s.go.release();
+            s.done.acquireUninterruptibly();
+        }
+    }
+    public void setPriority(int p) {}
+    public boolean isAlive() { return true; }
+    public void join() {}
+    public static OracleThread currentThread() { return new OracleThread(); }
+
+    public static void yield() {
+        if (serviceBlock()) return;
+        OracleSyst.now += 1;
+        afterBlock();
+    }
+
+    public static void sleep(long ms) throws InterruptedException {
+        if (serviceBlock()) return;
+        OracleSyst.now += Math.max(ms, 1);
+        afterBlock();
+    }
+
+    static void afterBlock() {
+        if (repaintPending && canvas != null) {
+            paintNow(canvas);
+            endTick();
+        } else if (OracleSyst.now - boundary >= 100) {
+            endTick();
+        }
+    }
+
+    public static void service(Canvas c) {
+        paintNow(c);
+        endTick();
+    }
+
+    static void paintNow(Canvas c) {
+        repaintPending = false;
+        try {
+            c.oraclePaint(graphics);
+        } catch (RuntimeException e) {
+            // paint runs on the event thread on the phone; its exceptions do not reach the game thread
+        }
+    }
+
+    public static void endTick() {
+        runServices();
+        if (boundaryHook != null) boundaryHook.run();
+        boundary = OracleSyst.now;
+        toHost.release();
+        toGame.acquireUninterruptibly();
+    }
+}

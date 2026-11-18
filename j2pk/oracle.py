@@ -12,9 +12,11 @@ game object held in static fields after each tick. Any divergence fails with the
 tick and fields. The checker runs at the original width with the original menus, where every
 desktop patch must return the original value, so the shipped engine itself is what gets compared.
 
-The game repo provides tools/scenarios.py: SYS_PROPS (the oracle's system properties) and
-scenario(seed, ticks) -> [(tick, op, arg)], built with j2pk.script. Optional DEFAULT_TICKS and
-DEFAULT_SEEDS. The original classes' java/lang/System, Thread and java/util/Random references are
+The game repo provides port.json's "oracle" block (the classes, MIDlet, canvas, state field, input
+and thread model; see kit/oracle/EngineOracle.java) and tools/scenarios.py: SYS_PROPS (the oracle's
+system properties) and scenario(seed, ticks) -> [(tick, op, arg)], built with j2pk.script. Optional
+DEFAULT_TICKS and DEFAULT_SEEDS. Optional tools/oracle/: OracleHooks.java (per-game code) and
+adapter/ (files that replace the kit's adapter files of the same path). The original classes' java/lang/System, Thread and java/util/Random references are
 rewritten to the oracle's (constant pool only). Traces go to <id>/analysis/.
 """
 import argparse
@@ -25,7 +27,7 @@ import tempfile
 from pathlib import Path
 
 from . import javatools
-from .config import game_module
+from .config import KIT, game_module
 from .script import write_script
 
 
@@ -60,6 +62,34 @@ def rewrite_system(data: bytes) -> bytes:
     return bytes(out + data[pos:])
 
 
+def oracle_props(block: dict) -> dict:
+    """port.json's oracle block as EngineOracle's -Doracle.* properties."""
+    out = {}
+    for key, value in block.items():
+        if isinstance(value, list):
+            value = "|".join(value) if key == "state" else ",".join(value)
+        elif isinstance(value, bool):
+            value = "true" if value else "false"
+        out[f"oracle.{key}"] = str(value)
+    return out
+
+
+def adapter_sources(port) -> list[str]:
+    """The kit's MIDP adapter, with any same-path file from the game's tools/oracle/adapter instead."""
+    kit, game = KIT / "oracle" / "adapter", port.tools / "oracle" / "adapter"
+    files = {p.relative_to(kit): p for p in kit.rglob("*.java")}
+    if game.is_dir():
+        files.update({p.relative_to(game): p for p in game.rglob("*.java")})
+    return [str(files[k]) for k in sorted(files)]
+
+
+def compile_oracle(port, adapter: Path, tool: Path) -> None:
+    """Compiles the adapter into `adapter` and EngineOracle plus the game's hooks into `tool`."""
+    javac = javatools.jdk_tool("javac")
+    subprocess.run([str(javac), "-nowarn", "-d", str(adapter), *adapter_sources(port)], check=True)
+    tool_sources = [KIT / "oracle" / "EngineOracle.java", *sorted((port.tools / "oracle").glob("*.java"))]
+    subprocess.run([str(javac), "-nowarn", "-cp", str(adapter), "-d", str(tool), *map(str, tool_sources)], check=True)
+
 
 def main(port, argv) -> int:
     sc = game_module(port, "scenarios")
@@ -67,7 +97,8 @@ def main(port, argv) -> int:
         sys.exit("tools/scenarios.py is missing (SYS_PROPS and scenario(seed, ticks))")
     SYS_PROPS = sc.SYS_PROPS
     EXTRACTED, STUBS_CP, ANALYSIS = port.extracted, javatools.classpath(port.stubs), port.analysis
-    CHECKS = port.tools / "reference_checks"
+    if not port.oracle.get("classes"):
+        sys.exit('port.json: the "oracle" block needs at least classes, midlet and canvas')
     ap = argparse.ArgumentParser(prog="j2pk oracle")
     ap.add_argument("--exe", type=Path, default=port.checker, help="headless driver to test (default: the Release checker)")
     ap.add_argument("--ticks", type=int, default=getattr(sc, "DEFAULT_TICKS", 2500))
@@ -76,7 +107,6 @@ def main(port, argv) -> int:
     args = ap.parse_args(argv)
 
     java = Path(javatools.find_java())
-    javac = javatools.jdk_tool("javac")
     sep = ";" if sys.platform == "win32" else ":"
     ANALYSIS.mkdir(exist_ok=True)
     total = 0
@@ -85,9 +115,7 @@ def main(port, argv) -> int:
         adapter, tool, classes, data = tmp / "adapter", tmp / "tool", tmp / "classes", tmp / "data"
         for d in (adapter, tool, classes, data):
             d.mkdir()
-        sources = [str(p) for p in (CHECKS / "engine_adapter").rglob("*.java")]
-        subprocess.run([str(javac), "-nowarn", "-d", str(adapter), *sources], check=True)
-        subprocess.run([str(javac), "-nowarn", "-cp", str(adapter), "-d", str(tool), str(CHECKS / "EngineOracle.java")], check=True)
+        compile_oracle(port, adapter, tool)
         for f in EXTRACTED.rglob("*"):
             if f.is_file() and f.suffix == ".class":
                 dest = classes / f.relative_to(EXTRACTED)
@@ -100,7 +128,7 @@ def main(port, argv) -> int:
         # adapter first, so its API classes are found before nothing else; the game loads resources
         # through Class.getResourceAsStream on bootstrap classes, i.e. as java.base resources
         boot = sep.join([str(adapter), str(tool), str(classes)])
-        props = [f"-D{k}={v}" for k, v in SYS_PROPS.items()] + [f"-Doracle.fonts={fonts}"]
+        props = [f"-D{k}={v}" for k, v in {**oracle_props(port.oracle), **SYS_PROPS}.items()] + [f"-Doracle.fonts={fonts}"]
         for seed in args.seeds:
             script = tmp / f"script{seed}.txt"
             if args.script:
