@@ -1,0 +1,248 @@
+// See engine_sched.h. From the Two Thrones' and the Forgotten Sands' engine_glue.cpp (the hook and
+// the service-thread models).
+#include "engine_sched.h"
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+
+#include <algorithm>
+
+namespace j2me::sched {
+namespace {
+Config g_config;
+Ref<Image> g_screen;
+Ref<Graphics> g_graphics;
+Ref<Image> g_interp;
+std::vector<std::uint32_t> g_base;   // the screen before the recorded tick painted: its incremental parts
+std::vector<std::uint32_t> g_nextBase;
+bool g_interpolation = false;
+bool g_showInterp = false;
+bool g_recording = false;
+int g_recordedTicks = 0;             // consecutive recorded frames (no in-betweens across a cut)
+Ref<Object> g_runnable;              // the game thread
+std::vector<Ref<Object>> g_others;   // Hook mode
+void* g_hostFiber = nullptr;
+void* g_gameFiber = nullptr;
+bool g_threadDone = false;
+jlong g_clock = kClockStart;
+jlong g_boundary = kClockStart;      // clock at the end of the previous tick
+jlong g_lastTickMs = 71;
+
+struct Service {
+    Ref<Object> runnable;
+    void* fiber = nullptr;
+    void* caller = nullptr;
+    bool finished = false;
+};
+std::vector<Service*> g_services;
+Service* g_currentService = nullptr;
+
+void CALLBACK serviceThread(void* param) {
+    Service* s = static_cast<Service*>(param);
+    try {
+        g_config.run(s->runnable);
+    } catch (JavaThrow& e) {
+        hostLog("service thread ended: " + jutf8(e.ex->toString()));
+    }
+    s->finished = true;
+    for (;;) SwitchToFiber(s->caller);
+}
+
+// One slice of every service thread, in start order (threads started during a slice wait for the next tick).
+void runServices() {
+    const std::size_t n = g_services.size();
+    for (std::size_t i = 0; i < n; ++i) {
+        Service* s = g_services[i];
+        if (s->finished) continue;
+        Service* outer = g_currentService;
+        g_currentService = s;
+        s->caller = GetCurrentFiber();
+        SwitchToFiber(s->fiber);
+        g_currentService = outer;
+    }
+}
+
+// A service thread's sleep/yield ends its slice.
+bool serviceBlock() {
+    Service* s = g_currentService;
+    if (s == nullptr || GetCurrentFiber() != s->fiber) return false;
+    SwitchToFiber(s->caller);
+    return true;
+}
+
+void endTick() {
+    runServices();
+    if (g_config.boundary) g_config.boundary();
+    g_lastTickMs = g_clock - g_boundary;
+    g_boundary = g_clock;
+    SwitchToFiber(g_hostFiber);
+    System::virtualTime = g_clock;
+}
+
+void paintNow(Canvas* canvas) {
+    Canvas::repaintPending = false;
+    g_graphics->tx = g_graphics->ty = 0;
+    g_graphics->setClip(0, 0, g_screen->width, g_screen->height);
+    // Games repaint menus and HUD bands incrementally, so in-between frames start from the screen as
+    // it was before this paint.
+    g_recording = g_interpolation && g_config.recordPaint && g_config.recordPaint();
+    if (g_recording) {
+        g_nextBase = g_screen->pixels;
+        recorderStart(g_graphics.get());
+    }
+    try {
+        canvas->paint(g_graphics);
+    } catch (JavaThrow& e) {
+        // On the phone paint runs on the event thread; an exception there does not reach the game thread.
+        hostLog("uncaught in paint: " + jutf8(e.ex->toString()));
+    }
+    if (g_recording) {
+        recorderFinish();
+        g_base.swap(g_nextBase);
+        ++g_recordedTicks;
+    } else {
+        recorderDrop();
+        g_recordedTicks = 0;
+    }
+}
+
+void afterBlock() {
+    Canvas* canvas = Canvas::repaintPending ? g_config.canvas() : nullptr;
+    if (canvas != nullptr) {
+        paintNow(canvas);
+        endTick();
+    } else if (g_clock - g_boundary >= kIdleTickMs) {
+        endTick();
+    }
+}
+
+void onYield() {
+    if (serviceBlock()) return;
+    g_clock += 1;
+    System::virtualTime = g_clock;
+    afterBlock();
+}
+
+void onSleep(jlong ms) {
+    if (serviceBlock()) return;
+    g_clock += ms > 1 ? ms : 1;
+    System::virtualTime = g_clock;
+    afterBlock();
+}
+
+void onService(Canvas* canvas) {
+    paintNow(canvas);
+    endTick();
+}
+
+void onStart(const Ref<Object>& runnable) {
+    if (g_runnable == nullptr && (!g_config.isGameThread || g_config.isGameThread(runnable))) {
+        g_runnable = runnable;
+        return;
+    }
+    if (g_config.threads == Threads::Hook) {
+        g_others.push_back(runnable);
+        return;
+    }
+    Service* s = new Service();
+    s->runnable = runnable;
+    s->fiber = CreateFiber(1024 * 1024, serviceThread, s);
+    g_services.push_back(s);
+}
+
+void CALLBACK gameThread(void*) {
+    try {
+        if (g_runnable != nullptr) g_config.run(g_runnable);
+    } catch (JavaThrow& e) {
+        hostLog("game thread ended: " + jutf8(e.ex->toString()));
+    }
+    g_threadDone = true;
+    for (;;) SwitchToFiber(g_hostFiber);
+}
+} // namespace
+
+void install(const Config& config) {
+    g_config = config;
+    g_clock = g_boundary = kClockStart;
+    System::virtualTime = g_clock;
+    Thread::startHook = onStart;
+    Thread::yieldHook = onYield;
+    Thread::sleepHook = onSleep;
+    Canvas::serviceHook = onService;
+}
+
+void startGameFiber() {
+    g_hostFiber = ConvertThreadToFiber(nullptr);
+    if (!g_hostFiber) g_hostFiber = GetCurrentFiber();
+    g_gameFiber = CreateFiber(8 * 1024 * 1024, gameThread, nullptr);
+}
+
+bool runTick() {
+    if (!g_gameFiber) return false;
+    g_showInterp = false;
+    System::virtualTime = g_clock;
+    if (!g_threadDone) SwitchToFiber(g_gameFiber);
+    return !g_threadDone;
+}
+
+bool threadDone() { return g_threadDone; }
+jlong clock() { return g_clock; }
+double tickSeconds() { return (g_lastTickMs > 0 ? g_lastTickMs : 1) / 1000.0; }
+const std::vector<Ref<Object>>& others() { return g_others; }
+
+void ensureScreen(int width, int height) {
+    if (g_screen != nullptr && g_screen->width == width && g_screen->height == height) return;
+    Ref<Image> old = g_screen;
+    g_screen = Image::createImage(width, height);
+    std::fill(g_screen->pixels.begin(), g_screen->pixels.end(), 0xff000000u);
+    g_graphics = g_screen->getGraphics();
+    if (old != nullptr) {
+        const int dx = (g_screen->width - old->width) / 2;
+        for (int y = 0; y < std::min(height, old->height); ++y)
+            for (int x = 0; x < old->width; ++x)
+                if (x + dx >= 0 && x + dx < g_screen->width)
+                    g_screen->pixels[static_cast<std::size_t>(y * g_screen->width + x + dx)] = old->pixels[static_cast<std::size_t>(y * old->width + x)];
+    }
+}
+
+void setInterpolation(bool on) {
+    g_interpolation = on;
+    if (!on) recorderDrop();
+}
+
+bool renderInterpolated(double alpha) {
+    if (!g_interpolation || !recorderHasFrame() || g_screen == nullptr || g_recordedTicks < 2) return false;
+    if (g_interp == nullptr || g_interp->width != g_screen->width) g_interp = Image::createImage(g_screen->width, g_screen->height);
+    if (g_base.size() == g_interp->pixels.size()) g_interp->pixels = g_base;
+    Ref<Graphics> g = g_interp->getGraphics();
+    if (!recorderReplay(alpha, *g.get())) return false;
+    g_showInterp = true;
+    return true;
+}
+
+gameapi::Frame frame() {
+    gameapi::Frame f;
+    const Ref<Image>& image = (g_showInterp && g_interp != nullptr) ? g_interp : g_screen;
+    if (image != nullptr) {
+        f.pixels = image->pixels.data();
+        f.width = image->width;
+        f.height = image->height;
+    }
+    return f;
+}
+
+void deliver(const char* what, const std::function<void()>& call) {
+    System::virtualTime = g_clock;
+    try {
+        call();
+    } catch (JavaThrow& e) {
+        hostLog(std::string("uncaught in ") + what + ": " + jutf8(e.ex->toString()));
+    }
+}
+
+} // namespace j2me::sched

@@ -59,7 +59,7 @@ function(add_j2me_port)
   file(GLOB GAME_GEN CONFIGURE_DEPENDS "${DIR}/gen/*.cpp")
   add_library(j2me_engine STATIC ${GAME_GEN} ${P_ENGINE_SOURCES}
     ${KIT}/runtime/jrt.cpp ${KIT}/runtime/midp.cpp ${KIT}/runtime/inflate.cpp
-    engine/engine_glue.cpp ${KIT}/host/host_util.cpp ${KIT}/host/host_zip.cpp)
+    engine/engine_glue.cpp ${KIT}/host/engine_sched.cpp ${KIT}/host/host_util.cpp ${KIT}/host/host_zip.cpp)
   target_include_directories(j2me_engine PUBLIC engine gen ${KIT}/runtime ${KIT}/host)
   if(EXISTS "${DIR}/gen/PortConfig.cpp")
     target_compile_definitions(j2me_engine PUBLIC GAME_PORT_BUILD)
