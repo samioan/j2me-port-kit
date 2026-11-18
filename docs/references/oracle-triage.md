@@ -65,3 +65,13 @@ As recorded in each repo (fix comments, NATIVE_ENGINE.md, the kit plan's log):
   each tick end the runs part at tick 151 (step 4, a second runnable).
 - Warrior Within (the template dry run): 275 identical ticks, then the game's own unfixed narrowing
   findings (step 2, `j2pk narrowing` first).
+- Blood+ (the first Glu game; every fix went into the kit, none into the game):
+  - no game thread at all: it starts in `showNotify` (`show_notify`);
+  - a NullPointerException at start: `Glu-Wap-Type` came from the JAD, not the JAR (manifest table);
+  - "PNG decode failed": Glu builds Adam7-interlaced palette PNGs at run time (runtime decoder);
+  - tick 0, field counts differ: the canvas's inherited game-class fields (oracle canvas chain);
+  - tick 190: a private method called virtually reached a subclass method of the same signature
+    (found by `bisect`'s native call comparison; J2Cpp qualifies private calls);
+  - tick 219, identical calls: a CRC table packed in a string literal was cut at its first `\u0000`
+    (J2Cpp literals with `\0` pass their length);
+  - then 19,109 ticks identical over 6 seeds, gameplay reached.

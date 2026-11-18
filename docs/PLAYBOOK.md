@@ -131,7 +131,18 @@ with scheduler failures and where each fix goes: [references/oracle-triage.md](r
 6. To tell a decompiler artifact from a translation bug: `j2pk bisect SEED`. It runs the recompiled
    reference source beside the class files; if that diverges too, it is the decompile, and it prints
    the first differing method call of that tick (original names). "Identical call sequences" means
-   the difference is inside a method: `j2pk method Class.name --bytecode`.
+   the difference is inside a method: `j2pk method Class.name --bytecode`. If only the native engine
+   diverges (a translation or runtime bug), it compares the reference source's method entries (JDI)
+   with the native engine's (J2Cpp's `J2ME_CALL` hooks, checker `--calls TICK FILE`) for that tick
+   and prints the first different call (source names).
+
+Setup the oracle needs from the game, all in one place each:
+- `getAppProperty`: `game_host.h` `appProperty` and `tools/scenarios.py` `MANIFEST` (the same table;
+  `j2pk new` fills both from the JAR, `--jad FILE` / `--prop K=V` add what the JAD gave). A key a
+  game reads and dereferences without a null check (Glu's `Glu-Wap-Type`) must be there.
+- `show_notify` (template default true): `showNotify` after `startApp` on both sides, as a phone
+  does when `setCurrent` shows the canvas; games that start their thread there need it.
+- `state`: the glue's `gameState()` comes from it (`portState()` in gen/game_port.h).
 
 Exit: `j2pk oracle` identical on all scenarios, gameplay states visited.
 
