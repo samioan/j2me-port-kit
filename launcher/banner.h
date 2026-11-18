@@ -11,7 +11,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace pop {
+namespace j2me {
 namespace launcher {
 
 // Decoded pixels in the layout `StretchDIBits` wants for a top-down 32bpp
@@ -41,4 +41,4 @@ bool DecodeBanner(const void* data, size_t size, Banner& out);
 Banner LoadEmbeddedBanner();
 
 }  // namespace launcher
-}  // namespace pop
+}  // namespace j2me

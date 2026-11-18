@@ -23,7 +23,7 @@
 
 #include "launcher/update_check.h"
 
-namespace pop {
+namespace j2me {
 namespace launcher {
 
 // Progress for the whole operation, reported to the UI thread.
@@ -70,4 +70,4 @@ bool LooksLikeGamePackage(const std::vector<std::string>& entryPaths);
 bool RelaunchLauncher(const std::string& installRoot);
 
 }  // namespace launcher
-}  // namespace pop
+}  // namespace j2me

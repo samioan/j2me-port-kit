@@ -11,7 +11,7 @@
 
 #include <string>
 
-namespace pop {
+namespace j2me {
 namespace launcher {
 
 struct JarCheck {
@@ -32,4 +32,4 @@ bool InstallJar(const std::string& jarPath, const std::string& destPath, std::st
 const char* ExpectedJarName();
 
 }  // namespace launcher
-}  // namespace pop
+}  // namespace j2me

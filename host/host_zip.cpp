@@ -3,7 +3,7 @@
 #include "host_util.h"
 #include "inflate.h"
 
-namespace pophost {
+namespace j2mehost {
 
 bool readZip(const std::vector<std::uint8_t>& z, std::vector<ZipEntry>& out, std::string& error) {
     std::vector<ZipDirEntry> directory;
@@ -15,7 +15,7 @@ bool readZip(const std::vector<std::uint8_t>& z, std::vector<ZipEntry>& out, std
         if (d.method == 0) {
             entry.data.assign(begin, begin + d.compressed);
         } else if (d.method == 8) {
-            if (d.compressed == 0 || !pop::inflateRaw(begin, d.compressed, entry.data) || entry.data.size() != d.uncompressed) {
+            if (d.compressed == 0 || !j2me::inflateRaw(begin, d.compressed, entry.data) || entry.data.size() != d.uncompressed) {
                 error = "cannot decompress " + d.name;
                 return false;
             }
@@ -28,4 +28,4 @@ bool readZip(const std::vector<std::uint8_t>& z, std::vector<ZipEntry>& out, std
     return true;
 }
 
-} // namespace pophost
+} // namespace j2mehost

@@ -20,7 +20,7 @@
 #include "launcher/zip_reader.h"
 
 namespace fs = std::filesystem;
-using namespace pop::launcher;
+using namespace j2me::launcher;
 
 static int g_failures = 0;
 #define CHECK(cond)                                                          \
@@ -73,7 +73,7 @@ int main(int argc, char** argv) {
     // Release list: the first "v" tag with a .zip asset; the prefix is stripped.
     const std::string json =
         R"([{"tag_name":"v0.2.0","prerelease":true,"assets":[{"name":"notes.txt","browser_download_url":"https://example.invalid/notes.txt"}]},)"
-        R"({"tag_name":"v0.1.1","prerelease":true,"assets":[{"name":")" POP_GAME_SHORT_A R"(Remastered-v0.1.1-win64.zip","browser_download_url":"https://example.invalid/)" POP_GAME_SHORT_A R"(Remastered-v0.1.1-win64.zip"}]}])";
+        R"({"tag_name":"v0.1.1","prerelease":true,"assets":[{"name":")" GAME_GAME_SHORT_A R"(Remastered-v0.1.1-win64.zip","browser_download_url":"https://example.invalid/)" GAME_GAME_SHORT_A R"(Remastered-v0.1.1-win64.zip"}]}])";
     ReleaseInfo release;
     CHECK(ParseReleaseList(json, "v", release));
     CHECK(release.tag == "v0.1.1");
@@ -82,12 +82,12 @@ int main(int argc, char** argv) {
     CHECK(!ParseReleaseList("[]", "v", release));
 
     // Package shape: launcher at the top, game in bin/.
-    CHECK(LooksLikeGamePackage({POP_GAME_SHORT_A ".exe", "bin/" POP_GAME_EXE_A, "README.txt"}));
-    CHECK(!LooksLikeGamePackage({POP_GAME_SHORT_A ".exe", POP_GAME_EXE_A}));
-    CHECK(!LooksLikeGamePackage({"bin/" POP_GAME_EXE_A}));
+    CHECK(LooksLikeGamePackage({GAME_GAME_SHORT_A ".exe", "bin/" GAME_GAME_EXE_A, "README.txt"}));
+    CHECK(!LooksLikeGamePackage({GAME_GAME_SHORT_A ".exe", GAME_GAME_EXE_A}));
+    CHECK(!LooksLikeGamePackage({"bin/" GAME_GAME_EXE_A}));
 
     // Zip paths that would escape the install are refused.
-    CHECK(IsSafeRelativePath("bin/" POP_GAME_EXE_A));
+    CHECK(IsSafeRelativePath("bin/" GAME_GAME_EXE_A));
     CHECK(!IsSafeRelativePath("../evil.exe"));
     CHECK(!IsSafeRelativePath("bin/../../evil.exe"));
     CHECK(!IsSafeRelativePath("C:/Windows/evil.exe"));
@@ -99,8 +99,8 @@ int main(int argc, char** argv) {
     // Config round trip, with the install-relative JAR path.
     {
         LauncherConfig config;
-        config.jar = RelativeToIfInside(scratch.u8string(), (scratch / "game" / POP_GAME_SHORT_A ".jar").u8string());
-        CHECK(config.jar == (fs::path("game") / POP_GAME_SHORT_A ".jar").u8string());
+        config.jar = RelativeToIfInside(scratch.u8string(), (scratch / "game" / GAME_GAME_SHORT_A ".jar").u8string());
+        CHECK(config.jar == (fs::path("game") / GAME_GAME_SHORT_A ".jar").u8string());
         config.scale = 2;
         config.fullscreen = true;
         const std::string path = (scratch / "launcher.cfg").u8string();
@@ -108,7 +108,7 @@ int main(int argc, char** argv) {
         LauncherConfig back;
         CHECK(LoadLauncherConfig(path, back));
         CHECK(back.scale == 2 && back.fullscreen);
-        CHECK(ResolveAgainst(scratch.u8string(), back.jar) == (scratch / "game" / POP_GAME_SHORT_A ".jar").make_preferred().u8string());
+        CHECK(ResolveAgainst(scratch.u8string(), back.jar) == (scratch / "game" / GAME_GAME_SHORT_A ".jar").make_preferred().u8string());
         CHECK(RelativeToIfInside(scratch.u8string(), "D:/elsewhere/x.jar") == "D:/elsewhere/x.jar");
     }
 
@@ -117,15 +117,15 @@ int main(int argc, char** argv) {
         CHECK(!CheckJar((scratch / "missing.jar").u8string()).usable);
         WriteBytes(scratch / "text.jar", {'h', 'e', 'l', 'l', 'o'});
         CHECK(!CheckJar((scratch / "text.jar").u8string()).usable);
-        const auto& required = pophost::requiredDataFiles();
+        const auto& required = j2mehost::requiredDataFiles();
         WriteBytes(scratch / "partial.jar", MakeZip({required[0], required[1]}));
         const JarCheck partial = CheckJar((scratch / "partial.jar").u8string());
         CHECK(!partial.usable && partial.error.find("'" + required[2] + "'") != std::string::npos);
-        WriteBytes(scratch / "layout.jar", MakeZip(pophost::requiredDataFiles()));
+        WriteBytes(scratch / "layout.jar", MakeZip(j2mehost::requiredDataFiles()));
         const JarCheck layout = CheckJar((scratch / "layout.jar").u8string());
         CHECK(layout.usable && !layout.verified);
         std::string error;
-        const fs::path installed = scratch / "game" / POP_GAME_SHORT_A ".jar";
+        const fs::path installed = scratch / "game" / GAME_GAME_SHORT_A ".jar";
         CHECK(InstallJar((scratch / "layout.jar").u8string(), installed.u8string(), error));
         CHECK(fs::file_size(installed) == fs::file_size(scratch / "layout.jar"));
         CHECK(InstallJar(installed.u8string(), installed.u8string(), error));  // re-picking the installed copy
@@ -133,7 +133,7 @@ int main(int argc, char** argv) {
         // The same archive through the update zip reader.
         std::vector<ZipEntry> index;
         CHECK(ReadZipIndex((scratch / "layout.jar").u8string(), index, error));
-        CHECK(index.size() == pophost::requiredDataFiles().size());
+        CHECK(index.size() == j2mehost::requiredDataFiles().size());
         CHECK(ExtractZip((scratch / "layout.jar").u8string(), (scratch / "unpacked").u8string(), error));
         CHECK(fs::file_size(scratch / "unpacked" / required.back()) == 1);
     }

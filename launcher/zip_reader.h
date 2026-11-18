@@ -27,7 +27,7 @@
 #include <string>
 #include <vector>
 
-namespace pop {
+namespace j2me {
 namespace launcher {
 
 struct ZipEntry {
@@ -51,4 +51,4 @@ bool ExtractZip(const std::string& zipPath, const std::string& destDir, std::str
 bool IsSafeRelativePath(const std::string& relative);
 
 }  // namespace launcher
-}  // namespace pop
+}  // namespace j2me

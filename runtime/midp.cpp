@@ -6,7 +6,7 @@
 #include <memory>
 #include <type_traits>
 
-namespace pop {
+namespace j2me {
 
 // ---------------------------------------------------------------- PNG
 
@@ -764,7 +764,7 @@ int sizeIndex(jint size) { return size == Font::SIZE_SMALL ? 0 : size == Font::S
 } // namespace
 
 #ifdef _WIN32
-} // namespace pop
+} // namespace j2me
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -772,7 +772,7 @@ int sizeIndex(jint size) { return size == Font::SIZE_SMALL ? 0 : size == Font::S
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
-namespace pop {
+namespace j2me {
 namespace {
 // Rasterizes one face with GDI: no anti-aliasing, like the phone's bitmap system fonts.
 struct GdiFont {
@@ -1385,9 +1385,9 @@ Ref<String> MIDlet::getAppProperty(const Ref<String>& key) {
 }
 void MIDlet::notifyDestroyed() { hostQuit(); }
 
-} // namespace pop
+} // namespace j2me
 
-namespace pop {
+namespace j2me {
 // Font metrics as the oracle (tools/reference_checks) reads them: one line per size and style,
 // "size style height ascent" and the advance of characters 0..255.
 std::string fontMetrics() {
@@ -1402,4 +1402,4 @@ std::string fontMetrics() {
         }
     return out;
 }
-} // namespace pop
+} // namespace j2me

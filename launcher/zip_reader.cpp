@@ -7,7 +7,7 @@
 
 #include "inflate.h"
 
-namespace pop {
+namespace j2me {
 namespace launcher {
 
 namespace {
@@ -160,7 +160,7 @@ bool Inflate(const std::vector<unsigned char>& data, size_t at, const CentralEnt
     std::vector<std::uint8_t> decoded;
     decoded.reserve(entry.uncompressedSize);
     const bool ok = entry.compressedSize > 0 &&
-                    pop::inflateRaw(data.data() + at, entry.compressedSize, decoded);
+                    j2me::inflateRaw(data.data() + at, entry.compressedSize, decoded);
     out.assign(decoded.begin(), decoded.end());
     if (!ok || out.size() != entry.uncompressedSize) {
         error = "entry '" + entry.name + "' did not decompress cleanly";
@@ -295,4 +295,4 @@ bool ExtractZip(const std::string& zipPath, const std::string& destDir, std::str
 }
 
 }  // namespace launcher
-}  // namespace pop
+}  // namespace j2me

@@ -16,7 +16,7 @@
 
 #include <string>
 
-namespace pop {
+namespace j2me {
 namespace launcher {
 
 struct LauncherConfig {
@@ -49,4 +49,4 @@ std::string ResolveAgainst(const std::string& root, const std::string& relative)
 std::string RelativeToIfInside(const std::string& root, const std::string& path);
 
 }  // namespace launcher
-}  // namespace pop
+}  // namespace j2me

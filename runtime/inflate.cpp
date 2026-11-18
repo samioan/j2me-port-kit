@@ -3,7 +3,7 @@
 #include "inflate.h"
 #include <algorithm>
 
-namespace pop {
+namespace j2me {
 
 namespace {
 struct BitReader {
@@ -145,4 +145,4 @@ bool inflate(const std::uint8_t* data, std::size_t size, std::vector<std::uint8_
 bool inflateRaw(const std::uint8_t* data, std::size_t size, std::vector<std::uint8_t>& out) { return inflate(data, size, out, false); }
 bool inflateZlib(const std::uint8_t* data, std::size_t size, std::vector<std::uint8_t>& out) { return inflate(data, size, out, true); }
 
-} // namespace pop
+} // namespace j2me

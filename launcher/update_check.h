@@ -21,7 +21,7 @@
 
 #include <string>
 
-namespace pop {
+namespace j2me {
 namespace launcher {
 
 struct ReleaseInfo {
@@ -65,4 +65,4 @@ bool DownloadFile(const std::string& url, const std::string& destPath,
                   void* progressContext, std::string& error);
 
 }  // namespace launcher
-}  // namespace pop
+}  // namespace j2me

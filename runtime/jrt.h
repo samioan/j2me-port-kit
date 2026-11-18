@@ -10,7 +10,7 @@
 #include <utility>
 #include <vector>
 
-namespace pop {
+namespace j2me {
 
 typedef std::int32_t jint;
 typedef std::int64_t jlong;
@@ -624,4 +624,4 @@ bool hostReadResource(const std::string& name, std::vector<std::uint8_t>& out);
 std::string hostSystemProperty(const std::string& key);
 void hostLog(const std::string& line);
 
-} // namespace pop
+} // namespace j2me

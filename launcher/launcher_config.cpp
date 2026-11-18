@@ -7,7 +7,7 @@
 #include <fstream>
 #include <string>
 
-namespace pop {
+namespace j2me {
 namespace launcher {
 
 namespace {
@@ -70,7 +70,7 @@ bool LoadLauncherConfig(const std::string& path, LauncherConfig& out) {
 bool SaveLauncherConfig(const std::string& path, const LauncherConfig& config) {
     std::ofstream file(path, std::ios::trunc);
     if (!file) return false;
-    file << "# " POP_LAUNCHER_TITLE_A " launcher settings.\n"
+    file << "# " GAME_LAUNCHER_TITLE_A " launcher settings.\n"
          << "# Rewritten by the launcher; hand-edits to known keys are kept.\n"
          << "jar=" << ToForwardSlashes(config.jar) << "\n"
          << "scale=" << config.scale << "\n"
@@ -105,4 +105,4 @@ std::string RelativeToIfInside(const std::string& root, const std::string& path)
 }
 
 }  // namespace launcher
-}  // namespace pop
+}  // namespace j2me

@@ -8,7 +8,7 @@
 
 #include "host_util.h"
 
-namespace pop {
+namespace j2me {
 namespace launcher {
 
 namespace {
@@ -27,7 +27,7 @@ bool ReadFileBytes(const fs::path& path, std::vector<std::uint8_t>& out) {
 }
 }  // namespace
 
-const char* ExpectedJarName() { return pophost::kExpectedJarName; }
+const char* ExpectedJarName() { return j2mehost::kExpectedJarName; }
 
 JarCheck CheckJar(const std::string& path) {
     JarCheck check;
@@ -36,22 +36,22 @@ JarCheck CheckJar(const std::string& path) {
         check.error = "That file could not be read.";
         return check;
     }
-    std::vector<pophost::ZipDirEntry> entries;
+    std::vector<j2mehost::ZipDirEntry> entries;
     std::string zipError;
-    if (!pophost::readZipDirectory(bytes, entries, zipError)) {
+    if (!j2mehost::readZipDirectory(bytes, entries, zipError)) {
         check.error = "That is not a readable JAR (" + zipError + ").";
         return check;
     }
     std::set<std::string> names;
     for (const auto& entry : entries) names.insert(entry.name);
-    for (const std::string& required : pophost::requiredDataFiles()) {
+    for (const std::string& required : j2mehost::requiredDataFiles()) {
         if (!names.count(required)) {
-            check.error = std::string("That JAR is not ") + POP_GAME_TITLE_A + ": it has no '" + required + "' resource.";
+            check.error = std::string("That JAR is not ") + GAME_GAME_TITLE_A + ": it has no '" + required + "' resource.";
             return check;
         }
     }
     check.usable = true;
-    check.verified = pophost::sha256Hex(bytes) == pophost::kExpectedJarSha256;
+    check.verified = j2mehost::sha256Hex(bytes) == j2mehost::kExpectedJarSha256;
     return check;
 }
 
@@ -84,4 +84,4 @@ bool InstallJar(const std::string& jarPath, const std::string& destPath, std::st
 }
 
 }  // namespace launcher
-}  // namespace pop
+}  // namespace j2me

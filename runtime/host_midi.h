@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-namespace pophost {
+namespace j2mehost {
 
 struct MidiSong {
     struct Event {
@@ -47,4 +47,4 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-} // namespace pophost
+} // namespace j2mehost

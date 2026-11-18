@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-namespace pop {
+namespace j2me {
 namespace launcher {
 
 namespace {
@@ -177,7 +177,7 @@ bool HttpGet(const std::wstring& url, const wchar_t* accept,
     // one. WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY picks up a system proxy,
     // which is the difference between working and not on a corporate
     // network.
-    HINTERNET session = WinHttpOpen(POP_GAME_SHORT_W L"Remastered-Launcher/1.0",
+    HINTERNET session = WinHttpOpen(GAME_GAME_SHORT_W L"Remastered-Launcher/1.0",
                                     WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
                                     WINHTTP_NO_PROXY_BYPASS, 0);
     if (!session) {
@@ -432,4 +432,4 @@ bool DownloadFile(const std::string& url, const std::string& destPath,
 }
 
 }  // namespace launcher
-}  // namespace pop
+}  // namespace j2me

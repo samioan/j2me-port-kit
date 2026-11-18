@@ -43,7 +43,7 @@
 namespace {
 
 namespace fs = std::filesystem;
-using pop::launcher::LauncherConfig;
+using j2me::launcher::LauncherConfig;
 
 // ---------------------------------------------------------------------
 // Palette. The banner is a moonlit night in blue and violet with one fire
@@ -101,13 +101,13 @@ enum ControlId : int {
     IDC_SCALE_FIRST = 1010,  // +0 => 2x, +1 => 3x windowed, +2 => fullscreen
 };
 
-// The window scales offered (POP_SCALE_CHOICES in game_identity.h): the largest whole multiples that still fit a 1080p screen; the PC options offer the rest.
-constexpr int kScaleChoices[] = {POP_SCALE_CHOICES};
+// The window scales offered (GAME_SCALE_CHOICES in game_identity.h): the largest whole multiples that still fit a 1080p screen; the PC options offer the rest.
+constexpr int kScaleChoices[] = {GAME_SCALE_CHOICES};
 constexpr int kScaleCount = 2;
 constexpr int kDisplayButtons = kScaleCount + 1;
 
 // Where the picked JAR is installed, relative to the launcher.
-constexpr const char* kInstalledJar = "game/" POP_GAME_SHORT_A ".jar";
+constexpr const char* kInstalledJar = "game/" GAME_GAME_SHORT_A ".jar";
 
 // What the update worker thread sends back. The thread never touches the
 // launcher's state directly -- it posts a heap-allocated result the window
@@ -120,12 +120,12 @@ constexpr UINT WM_APP_UPDATE_DONE = WM_APP + 3;
 
 struct UpdateCheckResult {
     bool ok = false;
-    pop::launcher::ReleaseInfo release;
+    j2me::launcher::ReleaseInfo release;
     std::string error;
 };
 
 struct UpdateProgressMessage {
-    pop::launcher::UpdateProgress progress;
+    j2me::launcher::UpdateProgress progress;
 };
 
 struct UpdateDoneMessage {
@@ -234,7 +234,7 @@ struct Impl {
     HWND hwnd = nullptr;
     int dpi = 96;
 
-    pop::launcher::Banner banner;
+    j2me::launcher::Banner banner;
     std::string installRoot;   // where the launcher exe lives
     std::string configPath;
     LauncherConfig config;
@@ -257,7 +257,7 @@ struct Impl {
     Button display[kDisplayButtons];  // 2x, 3x windowed, and fullscreen
 
     UpdateState updateState = UpdateState::Checking;
-    pop::launcher::ReleaseInfo availableRelease;
+    j2me::launcher::ReleaseInfo availableRelease;
     std::wstring updateNote;
     // Set while an install is in flight. The window refuses to close and
     // the game refuses to start during it -- replacing the game exe
@@ -282,14 +282,14 @@ struct Impl {
 };
 
 // How tall the header is when the artwork is drawn across `width`.
-int HeaderHeightFor(const pop::launcher::Banner& banner, int width, int fallback) {
+int HeaderHeightFor(const j2me::launcher::Banner& banner, int width, int fallback) {
     if (!banner.valid()) return fallback;
     return MulDiv(banner.height, width, banner.width);
 }
 
 // The inverse: the width at which the header comes out `header` tall. Used
 // only when the preferred window would not fit on the screen.
-int WidthForHeaderHeight(const pop::launcher::Banner& banner, int header) {
+int WidthForHeaderHeight(const j2me::launcher::Banner& banner, int header) {
     if (!banner.valid() || header <= 0) return 0;
     return MulDiv(banner.width, header, banner.height);
 }
@@ -303,7 +303,7 @@ COLORREF Blend(COLORREF from, COLORREF to, int amount /* 0..255 */) {
 
 // The average colour of the artwork's last row, darkened so the panel still
 // reads as a panel.
-COLORREF SeamColorFor(const pop::launcher::Banner& banner) {
+COLORREF SeamColorFor(const j2me::launcher::Banner& banner) {
     if (!banner.valid()) return kPanel;
     const int row = banner.height - 1;
     unsigned long long red = 0, green = 0, blue = 0;
@@ -360,11 +360,11 @@ void SetStatus(Impl& impl, const std::wstring& text, COLORREF color) {
 
 // Reads the configured JAR again (618 KB, so this is instant).
 void RecheckJar(Impl& impl) {
-    impl.jarPath = pop::launcher::ResolveAgainst(impl.installRoot, impl.config.jar);
+    impl.jarPath = j2me::launcher::ResolveAgainst(impl.installRoot, impl.config.jar);
     impl.jarOk = false;
     impl.jarVerified = false;
     if (impl.jarPath.empty()) return;
-    const pop::launcher::JarCheck check = pop::launcher::CheckJar(impl.jarPath);
+    const j2me::launcher::JarCheck check = j2me::launcher::CheckJar(impl.jarPath);
     impl.jarOk = check.usable;
     impl.jarVerified = check.verified;
 }
@@ -391,7 +391,7 @@ void Refresh(Impl& impl) {
     InvalidateRect(impl.hwnd, nullptr, FALSE);
 }
 
-void Save(Impl& impl) { pop::launcher::SaveLauncherConfig(impl.configPath, impl.config); }
+void Save(Impl& impl) { j2me::launcher::SaveLauncherConfig(impl.configPath, impl.config); }
 
 // ---------------------------------------------------------------------
 // Updates
@@ -411,8 +411,8 @@ std::wstring FormatSize(unsigned long long bytes) {
 void StartUpdateCheck(HWND hwnd) {
     std::thread([hwnd]() {
         auto* result = new UpdateCheckResult();
-        result->ok = pop::launcher::FetchLatestRelease(POP_UPDATE_OWNER, POP_UPDATE_REPO,
-                                                       POP_UPDATE_TAG_PREFIX, result->release,
+        result->ok = j2me::launcher::FetchLatestRelease(GAME_UPDATE_OWNER, GAME_UPDATE_REPO,
+                                                       GAME_UPDATE_TAG_PREFIX, result->release,
                                                        result->error);
         if (!PostMessageW(hwnd, WM_APP_UPDATE_CHECKED, 0, reinterpret_cast<LPARAM>(result))) {
             delete result;  // the window has gone; nobody will take it
@@ -420,7 +420,7 @@ void StartUpdateCheck(HWND hwnd) {
     }).detach();
 }
 
-void ForwardProgress(const pop::launcher::UpdateProgress& progress, void* context) {
+void ForwardProgress(const j2me::launcher::UpdateProgress& progress, void* context) {
     HWND hwnd = static_cast<HWND>(context);
     auto* message = new UpdateProgressMessage{progress};
     if (!PostMessageW(hwnd, WM_APP_UPDATE_PROGRESS, 0, reinterpret_cast<LPARAM>(message))) {
@@ -429,11 +429,11 @@ void ForwardProgress(const pop::launcher::UpdateProgress& progress, void* contex
 }
 
 void StartInstall(HWND hwnd, const std::string& installRoot,
-                  const pop::launcher::ReleaseInfo& release) {
+                  const j2me::launcher::ReleaseInfo& release) {
     std::thread([hwnd, installRoot, release]() {
         auto* done = new UpdateDoneMessage();
         done->tag = release.tag;
-        done->ok = pop::launcher::InstallUpdate(installRoot, release, ForwardProgress, hwnd,
+        done->ok = j2me::launcher::InstallUpdate(installRoot, release, ForwardProgress, hwnd,
                                                 done->error);
         if (!PostMessageW(hwnd, WM_APP_UPDATE_DONE, 0, reinterpret_cast<LPARAM>(done))) {
             delete done;
@@ -458,7 +458,7 @@ std::wstring PickJar(HWND owner) {
     if (SUCCEEDED(dialog->GetOptions(&options))) {
         dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR | FOS_FILEMUSTEXIST);
     }
-    dialog->SetTitle(L"Select your " POP_GAME_TITLE L" .jar");
+    dialog->SetTitle(L"Select your " GAME_GAME_TITLE L" .jar");
     const COMDLG_FILTERSPEC filter[] = {{L"J2ME game (*.jar)", L"*.jar"}, {L"All files", L"*.*"}};
     dialog->SetFileTypes(2, filter);
 
@@ -482,7 +482,7 @@ std::wstring PickJar(HWND owner) {
 // unverified JAR is offered to the user (picked by hand) or skipped (found
 // automatically). Returns true if a JAR was installed.
 bool InstallJarFrom(Impl& impl, const std::string& source, bool ask) {
-    const pop::launcher::JarCheck check = pop::launcher::CheckJar(source);
+    const j2me::launcher::JarCheck check = j2me::launcher::CheckJar(source);
     if (!check.usable) {
         if (ask) SetStatus(impl, Widen(check.error), kBad);
         return false;
@@ -490,10 +490,10 @@ bool InstallJarFrom(Impl& impl, const std::string& source, bool ask) {
     if (!check.verified) {
         if (!ask) return false;
         const std::wstring message =
-            L"This JAR is not the verified build:\n" + Widen(pop::launcher::ExpectedJarName()) +
+            L"This JAR is not the verified build:\n" + Widen(j2me::launcher::ExpectedJarName()) +
             L"\n\nIt has the expected resources, so it may still work, but it has not been "
             L"tested.\nUse it anyway?";
-        if (MessageBoxW(impl.hwnd, message.c_str(), POP_LAUNCHER_TITLE,
+        if (MessageBoxW(impl.hwnd, message.c_str(), GAME_LAUNCHER_TITLE,
                         MB_YESNO | MB_ICONWARNING) != IDYES) {
             SetStatus(impl, L"Nothing changed.", kMuted);
             return false;
@@ -502,11 +502,11 @@ bool InstallJarFrom(Impl& impl, const std::string& source, bool ask) {
 
     const std::string destination = (fs::u8path(impl.installRoot) / fs::u8path(kInstalledJar)).u8string();
     std::string error;
-    if (!pop::launcher::InstallJar(source, destination, error)) {
+    if (!j2me::launcher::InstallJar(source, destination, error)) {
         SetStatus(impl, Widen(error), kBad);
         return false;
     }
-    impl.config.jar = pop::launcher::RelativeToIfInside(impl.installRoot, destination);
+    impl.config.jar = j2me::launcher::RelativeToIfInside(impl.installRoot, destination);
     Save(impl);
     RecheckJar(impl);
     Refresh(impl);
@@ -551,8 +551,8 @@ bool AutoInstallJar(Impl& impl) {
 // build puts it, right beside the launcher in <id>/port/build/<config>/.
 std::string FindGameExecutable(const std::string& installRoot) {
     const fs::path candidates[] = {
-        fs::u8path(installRoot) / "bin" / POP_GAME_EXE_W,
-        fs::u8path(installRoot) / POP_GAME_EXE_W,
+        fs::u8path(installRoot) / "bin" / GAME_GAME_EXE_W,
+        fs::u8path(installRoot) / GAME_GAME_EXE_W,
     };
     std::error_code error;
     for (const fs::path& candidate : candidates) {
@@ -570,7 +570,7 @@ void Play(Impl& impl) {
     }
     const std::string exe = FindGameExecutable(impl.installRoot);
     if (exe.empty()) {
-        SetStatus(impl, POP_GAME_EXE_W L" is missing from this folder; the install "
+        SetStatus(impl, GAME_GAME_EXE_W L" is missing from this folder; the install "
                         L"looks incomplete. Re-extract the download.",
                   kBad);
         return;
@@ -767,7 +767,7 @@ void PaintWindow(Impl& impl, HDC target) {
                      impl.S(22), ElidePath(Widen(impl.jarPath), valueChars));
     } else {
         DrawTextLine(dc, impl.valueFont, kBad, margin, impl.P(kRow1Value), valueWidth, impl.S(22),
-                     L"Not set — choose your " POP_GAME_TITLE L" .jar to begin.");
+                     L"Not set — choose your " GAME_GAME_TITLE L" .jar to begin.");
     }
 
     // Row 2 -- the window size.
@@ -781,7 +781,7 @@ void PaintWindow(Impl& impl, HDC target) {
                      DT_LEFT | DT_WORDBREAK | DT_EDITCONTROL);
     }
     DrawTextLine(dc, impl.captionFont, RGB(84, 82, 120), margin, impl.P(kVersionY),
-                 width - 2 * margin, impl.S(18), POP_LAUNCHER_TITLE L" " POP_LAUNCHER_VERSION_W,
+                 width - 2 * margin, impl.S(18), GAME_LAUNCHER_TITLE L" " GAME_LAUNCHER_VERSION_W,
                  DT_LEFT | DT_SINGLELINE | DT_VCENTER);
 
     // The update note sits beside the version, left of the button. Only the
@@ -965,7 +965,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) 
                 return 0;
             }
             const int comparison =
-                pop::launcher::CompareVersions(POP_LAUNCHER_VERSION, result->release.version);
+                j2me::launcher::CompareVersions(GAME_LAUNCHER_VERSION, result->release.version);
             if (comparison < 0) {
                 impl->updateState = UpdateState::Available;
                 impl->availableRelease = result->release;
@@ -980,8 +980,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) 
         case WM_APP_UPDATE_PROGRESS: {
             std::unique_ptr<UpdateProgressMessage> progressMessage(
                 reinterpret_cast<UpdateProgressMessage*>(lParam));
-            const pop::launcher::UpdateProgress& progress = progressMessage->progress;
-            if (progress.stage == pop::launcher::UpdateStage::Downloading && progress.bytesTotal > 0) {
+            const j2me::launcher::UpdateProgress& progress = progressMessage->progress;
+            if (progress.stage == j2me::launcher::UpdateStage::Downloading && progress.bytesTotal > 0) {
                 impl->updateNote = L"Downloading " + FormatSize(progress.bytesSoFar) + L" of " +
                                    FormatSize(progress.bytesTotal);
             } else if (!progress.message.empty()) {
@@ -1002,7 +1002,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) 
             }
             // This executable has just been renamed aside and replaced, so
             // the new one has to take over from here.
-            if (pop::launcher::RelaunchLauncher(impl->installRoot)) {
+            if (j2me::launcher::RelaunchLauncher(impl->installRoot)) {
                 DestroyWindow(hwnd);
             } else {
                 impl->updateState = UpdateState::UpToDate;
@@ -1046,8 +1046,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     Impl impl;
     impl.installRoot = ExecutableDirectory();
     impl.configPath = (fs::u8path(impl.installRoot) / LauncherConfig::kFileName).u8string();
-    impl.banner = pop::launcher::LoadEmbeddedBanner();
-    pop::launcher::LoadLauncherConfig(impl.configPath, impl.config);
+    impl.banner = j2me::launcher::LoadEmbeddedBanner();
+    j2me::launcher::LoadLauncherConfig(impl.configPath, impl.config);
     RecheckJar(impl);
 
     WNDCLASSEXW windowClass{};
@@ -1056,14 +1056,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     windowClass.hInstance = instance;
     windowClass.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     windowClass.hbrBackground = nullptr;  // WM_ERASEBKGND is handled
-    windowClass.lpszClassName = POP_GAME_SHORT_W L"LauncherWindow";
+    windowClass.lpszClassName = GAME_GAME_SHORT_W L"LauncherWindow";
     windowClass.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(IDI_APPICON));
     windowClass.hIconSm = windowClass.hIcon;
     RegisterClassExW(&windowClass);
 
     // Created hidden at a nominal size first, because the DPI that decides
     // the real size is only knowable once there is a window to ask about.
-    impl.hwnd = CreateWindowExW(0, windowClass.lpszClassName, POP_LAUNCHER_TITLE,
+    impl.hwnd = CreateWindowExW(0, windowClass.lpszClassName, GAME_LAUNCHER_TITLE,
                                 kWindowStyle, CW_USEDEFAULT, CW_USEDEFAULT, kClientWidth,
                                 kClientWidth, nullptr, nullptr, instance, &impl);
     if (!impl.hwnd) {
@@ -1088,8 +1088,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     // Clears out whatever the last update left behind, then asks GitHub
     // whether there is a newer build -- on a worker thread, because a slow
     // or unreachable network must never delay the window appearing.
-    if (pop::launcher::UpdatesEnabledForThisBuild(POP_LAUNCHER_VERSION)) {
-        pop::launcher::CleanUpPreviousUpdate(impl.installRoot);
+    if (j2me::launcher::UpdatesEnabledForThisBuild(GAME_LAUNCHER_VERSION)) {
+        j2me::launcher::CleanUpPreviousUpdate(impl.installRoot);
         impl.updateState = UpdateState::Checking;
         StartUpdateCheck(impl.hwnd);
     } else {
@@ -1102,8 +1102,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
         SetStatus(impl, L"Ready to play.", kMuted);
     } else {
         SetStatus(impl,
-                  POP_LAUNCHER_TITLE L" doesn't include the game itself. Point it at "
-                  L"your own copy of " POP_BUILD_HINT L" to get started.",
+                  GAME_LAUNCHER_TITLE L" doesn't include the game itself. Point it at "
+                  L"your own copy of " GAME_BUILD_HINT L" to get started.",
                   kMuted);
     }
 

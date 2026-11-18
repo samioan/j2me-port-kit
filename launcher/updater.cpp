@@ -10,7 +10,7 @@
 
 #include "launcher/zip_reader.h"
 
-namespace pop {
+namespace j2me {
 namespace launcher {
 
 namespace {
@@ -79,8 +79,8 @@ bool LooksLikeGamePackage(const std::vector<std::string>& entryPaths) {
         std::transform(lowered.begin(), lowered.end(), lowered.begin(),
                        [](unsigned char c) { return static_cast<char>(::tolower(c)); });
         std::replace(lowered.begin(), lowered.end(), '\\', '/');
-        if (lowered == POP_LAUNCHER_EXE_LOWER) hasLauncher = true;
-        if (lowered == POP_GAME_EXE_LOWER) hasGame = true;
+        if (lowered == GAME_LAUNCHER_EXE_LOWER) hasLauncher = true;
+        if (lowered == GAME_GAME_EXE_LOWER) hasGame = true;
     }
     // Both, at the top level, in the layout the launcher expects. A zip
     // that merely contains an executable somewhere is not this program, and
@@ -150,7 +150,7 @@ bool InstallUpdate(const std::string& installRoot, const ReleaseInfo& release,
     paths.reserve(index.size());
     for (const ZipEntry& entry : index) paths.push_back(entry.path);
     if (!LooksLikeGamePackage(paths)) {
-        error = std::string("the downloaded archive does not look like a ") + POP_LAUNCHER_TITLE_A + " build";
+        error = std::string("the downloaded archive does not look like a ") + GAME_LAUNCHER_TITLE_A + " build";
         fs::remove_all(updateDir, code);
         return false;
     }
@@ -217,7 +217,7 @@ bool InstallUpdate(const std::string& installRoot, const ReleaseInfo& release,
 }
 
 bool RelaunchLauncher(const std::string& installRoot) {
-    const fs::path exe = fs::path(installRoot) / POP_LAUNCHER_EXE_W;
+    const fs::path exe = fs::path(installRoot) / GAME_LAUNCHER_EXE_W;
     std::error_code code;
     if (!fs::is_regular_file(exe, code) || code) return false;
 
@@ -239,4 +239,4 @@ bool RelaunchLauncher(const std::string& installRoot) {
 }
 
 }  // namespace launcher
-}  // namespace pop
+}  // namespace j2me

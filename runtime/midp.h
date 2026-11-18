@@ -4,7 +4,7 @@
 #pragma once
 #include "jrt.h"
 
-namespace pop {
+namespace j2me {
 
 struct Graphics;
 struct Font;
@@ -353,6 +353,6 @@ void hostQuit();
 std::string hostAppProperty(const std::string& key);
 bool decodePng(const std::uint8_t* data, std::size_t size, int& width, int& height, std::vector<std::uint32_t>& argb, bool& alpha);
 
-} // namespace pop
+} // namespace j2me
 
 #include "game_platform.h"

@@ -3,7 +3,7 @@
 #include <map>
 #include <thread>
 
-namespace pop {
+namespace j2me {
 
 void (*g_throwHook)(const char* kind) = nullptr;
 
@@ -442,4 +442,4 @@ Ref<InputStream> Class::getResourceAsStream(const Ref<String>& name) {
     return jnew<ByteArrayInputStream>(data);
 }
 
-} // namespace pop
+} // namespace j2me

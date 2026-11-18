@@ -11,7 +11,7 @@
 #include <mutex>
 #include <thread>
 
-namespace pophost {
+namespace j2mehost {
 
 // ---------------------------------------------------------------- Standard MIDI File
 
@@ -400,4 +400,4 @@ std::vector<std::string> MidiPlayer::takeLog() {
     return l;
 }
 
-} // namespace pophost
+} // namespace j2mehost

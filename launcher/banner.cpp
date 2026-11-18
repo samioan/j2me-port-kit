@@ -6,7 +6,7 @@
 
 #include "launcher/resource.h"
 
-namespace pop {
+namespace j2me {
 namespace launcher {
 
 namespace {
@@ -117,4 +117,4 @@ Banner LoadEmbeddedBanner() {
 }
 
 }  // namespace launcher
-}  // namespace pop
+}  // namespace j2me
