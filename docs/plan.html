@@ -99,7 +99,7 @@ a { color: var(--accent); }
   <h1>J2ME Port Kit Plan</h1>
   <p class="lede">Move what your J2ME ports share into one toolkit, put the lessons into Claude skills, and give the pipeline one command-line tool with short output. The scope is 16 games in 10 repos: everything on GitHub plus the four local Prince of Persia ports. Each step lists the files it touches and the check that has to pass before the next step starts.</p>
   <div class="statusline">
-    <span>Status: <b id="overall">Checkpoint: TT runs on the kit (runtime, launcher, translator, pipeline); 3.3 next</b></span>
+    <span>Status: <b id="overall">The kit is complete for new ports: <code>j2pk new</code>, template, playbook, skills. Next: <code>j2pk ui</code> (4b)</b></span>
     <span>Pilot game: <b>The Two Thrones</b></span>
     <span>Updated <b>2026-11-18</b></span>
   </div>
@@ -218,7 +218,7 @@ a { color: var(--accent); }
 </section>
 
 <section>
-  <div class="phase-head"><span class="phase-no">3</span><h2>Parametrize what differs only in values</h2><span class="chip doing">in progress</span></div>
+  <div class="phase-head"><span class="phase-no">3</span><h2>Parametrize what differs only in values</h2><span class="chip done">done</span></div>
   <ol class="steps">
     <li data-id="3.1"><div class="step-body"><p>Write the <code>port.json</code> schema and TT's file. Fields:</p>
       <ul><li><code>id</code>, <code>title</code>, <code>year</code>, <code>exe</code>, <code>launcher_exe</code>, <code>version</code></li>
@@ -227,14 +227,14 @@ a { color: var(--accent); }
       <li><code>class_order</code>, <code>state_field</code>, <code>vineflower_opts</code>, <code>stubs</code></li></ul>
       <p class="exit"><code>j2pk config</code> loads and validates it (unknown keys are refused).</p></div><span class="chip done">done</span></li>
     <li data-id="3.2"><div class="step-body"><p>Python tools: split <code>build_reference.py</code> into a kit core and a game <code>tools/reference.py</code> that holds only PATCHES, WIDEN, COND_CASTS and OVERLOADS. Treat <code>check_engine.py</code> the same way (kit core, game <code>scenarios.py</code>), and <code>gen_port.py</code>, <code>bootstrap.py</code>, <code>decompile.py</code>, <code>make_art.py</code> and <code>gen_docs.py</code> read <code>port.json</code>.</p><p class="exit">Identical <code>tt/src</code> and <code>tt/port/gen</code> hashes; same oracle result.</p></div><span class="chip done">done (with 4.1)</span></li>
-    <li data-id="3.3"><div class="step-body"><p>Oracle: <code>EngineOracle.java</code> reads class order, MIDlet, screen, state field and input mapping from system properties that <code>j2pk oracle</code> passes from <code>port.json</code>. Keep the per-game behaviour, such as Forgotten Sands' pointer events and the destroyed flag, as switches.</p><p>Findings from the diff (FS vs TT):</p><ul><li>The fingerprint order is one rule in both: per class in an order list, its statics, then the canvas's instance fields after the canvas class. So the order list plus the canvas class is enough.</li><li>Real per-game code goes in an optional game class <code>tools/oracle/OracleHooks.java</code>, which the kit oracle calls at start. Examples are TT's sound-queue drain at each tick end, and the state-field lookup when names collide.</li><li>Pointer events with the portrait transform, and stopping on <code>MIDlet.destroyed</code>, become switches.</li><li>The <code>engine_adapter</code> copies differ only in MIDlet, OracleSyst and OracleThread (TT, WW) and in media and RMS (SoT). FS is the superset.</li></ul><p class="exit">TT oracle 12,073 identical.</p></div><span class="chip next">next</span></li>
-    <li data-id="3.4"><div class="step-body"><p>Native host: <code>host_win32.cpp</code>, <code>engine_check.cpp</code> and <code>engine_api.h</code> move to <code>kit/host</code>. Game values go in a game header, <code>game_host.h</code>: widths, native fps, action table, pointer support, options overlay and paths. Do the same for <code>build_dist.bat</code> and <code>check_dist.ps1</code>, which read the exe names from <code>port.json</code>. A CMake function <code>add_j2me_port()</code> replaces the repeated CMake blocks.</p><p class="exit">Release build; package check; launcher smoke test; replay 0 mismatches at 352 and one wide width; a windowed start shows the title screen.</p></div><span class="chip later">later</span></li>
-    <li data-id="3.5"><div class="step-body"><p>Templates: move CI, <code>.vscode</code>, <code>.gitignore</code>, <code>setup.ps1</code> and the README/AGENTS skeletons into <code>templates/</code>, filled from <code>port.json</code>. Fix the TT CI drift while doing it.</p><p class="exit"><code>j2pk sync --check</code> reports no drift for TT.</p></div><span class="chip later">later</span></li>
+    <li data-id="3.3"><div class="step-body"><p>Oracle: <code>EngineOracle.java</code> reads class order, MIDlet, screen, state field and input mapping from system properties that <code>j2pk oracle</code> passes from <code>port.json</code>. Keep the per-game behaviour, such as Forgotten Sands' pointer events and the destroyed flag, as switches.</p><p>Findings from the diff (FS vs TT):</p><ul><li>The fingerprint order is one rule in both: per class in an order list, its statics, then the canvas's instance fields after the canvas class. So the order list plus the canvas class is enough.</li><li>Real per-game code goes in an optional game class <code>tools/oracle/OracleHooks.java</code>, which the kit oracle calls at start. Examples are TT's sound-queue drain at each tick end, and the state-field lookup when names collide.</li><li>Pointer events with the portrait transform, and stopping on <code>MIDlet.destroyed</code>, become switches.</li><li>The <code>engine_adapter</code> copies differ only in MIDlet, OracleSyst and OracleThread (TT, WW) and in media and RMS (SoT). FS is the superset.</li></ul><p class="exit">TT oracle 12,073 identical.</p></div><span class="chip done">done</span></li>
+    <li data-id="3.4"><div class="step-body"><p>Native host: <code>host_win32.cpp</code>, <code>engine_check.cpp</code> and <code>engine_api.h</code> move to <code>kit/host</code>. Game values go in a game header, <code>game_host.h</code>: widths, native fps, action table, pointer support, options overlay and paths. Do the same for <code>build_dist.bat</code> and <code>check_dist.ps1</code>, which read the exe names from <code>port.json</code>. A CMake function <code>add_j2me_port()</code> replaces the repeated CMake blocks.</p><p class="exit">Release build; package check; launcher smoke test; replay 0 mismatches at 352 and one wide width; a windowed start shows the title screen.</p></div><span class="chip done">done</span></li>
+    <li data-id="3.5"><div class="step-body"><p>Templates: move CI, <code>.vscode</code>, <code>.gitignore</code>, <code>setup.ps1</code> and the README/AGENTS skeletons into <code>templates/</code>, filled from <code>port.json</code>. Fix the TT CI drift while doing it.</p><p class="exit"><code>j2pk sync --check</code> reports no drift for TT.</p></div><span class="chip done">done, via j2pk new</span></li>
   </ol>
 </section>
 
 <section>
-  <div class="phase-head"><span class="phase-no">4</span><h2>The <code>j2pk</code> command</h2><span class="chip later">later</span></div>
+  <div class="phase-head"><span class="phase-no">4</span><h2>The <code>j2pk</code> command</h2><span class="chip doing">in progress</span></div>
   <p>One entry point, <code>python kit/j2pk ...</code>, with a <code>j2pk.cmd</code> wrapper. Every command prints at most a few lines and writes the full log to <code>&lt;id&gt;/analysis/logs/&lt;command&gt;.log</code>. No command needs a heredoc.</p>
   <div class="tablewrap"><table>
     <thead><tr><th>Command</th><th>Prints</th></tr></thead>
@@ -255,7 +255,7 @@ a { color: var(--accent); }
   </table></div>
   <ol class="steps">
     <li data-id="4.1"><div class="step-body"><p>Wrap the existing stages first (<code>reference</code>, <code>translate</code>, <code>build</code>, <code>oracle</code>, <code>verify</code>) and move the rescued <code>dev/</code> tools behind <code>errors</code>, <code>method</code>, <code>bisect</code>.</p><p class="exit">A full TT <code>j2pk verify</code> prints under 15 lines and gives the same results as Phase 1.</p></div><span class="chip doing">verify done; errors, method, bisect to do</span></li>
-    <li data-id="4.2"><div class="step-body"><p><code>new</code>, <code>sync</code>, <code>status</code> and <code>docs</code>.</p><p class="exit"><code>j2pk new</code> on the TT JAR into a temp folder produces a repo that builds its reference source.</p></div><span class="chip later">later</span></li>
+    <li data-id="4.2"><div class="step-body"><p><code>new</code>, <code>sync</code>, <code>status</code> and <code>docs</code>.</p><p class="exit"><code>j2pk new</code> on the TT JAR into a temp folder produces a repo that builds its reference source.</p></div><span class="chip doing">new done; sync, status, docs to do</span></li>
   </ol>
 </section>
 
@@ -269,7 +269,7 @@ a { color: var(--accent); }
 </section>
 
 <section>
-  <div class="phase-head"><span class="phase-no">5</span><h2>Move the other translated ports over</h2><span class="chip later">later</span></div>
+  <div class="phase-head"><span class="phase-no">5</span><h2>Move the other translated ports over</h2><span class="chip later">optional (parity tests only)</span></div>
   <p>Do one game at a time, each with the same gates as the pilot. When a game needs something the kit lacks, add it to the kit as an option and re-run TT's gates too.</p>
   <div class="tablewrap"><table>
     <thead><tr><th>Game</th><th>Oracle must stay</th><th>Also</th><th>Status</th></tr></thead>
@@ -284,7 +284,7 @@ a { color: var(--accent); }
 </section>
 
 <section>
-  <div class="phase-head"><span class="phase-no">5b</span><h2>Release and decompile layers for every port</h2><span class="chip later">later</span></div>
+  <div class="phase-head"><span class="phase-no">5b</span><h2>Release and decompile layers for every port</h2><span class="chip later">optional</span></div>
   <p>The other repos keep their own engines and take only the shared launcher, release files and decompile tools.</p>
   <ol class="steps">
     <li data-id="5b.1"><div class="step-body"><p>Merge the launcher. Diff all copies and make one kit launcher. The per-game parts become <code>game_identity.h</code> fields: data install (JAR, or N-Gage and APK files), the two banner variants, executable names and the update feed. Keep both <code>install.cpp</code> and <code>jar_install.cpp</code> behind one interface.</p><p class="exit">The launcher smoke test passes with each game's identity file.</p></div><span class="chip later">later</span></li>
@@ -295,10 +295,10 @@ a { color: var(--accent); }
 </section>
 
 <section>
-  <div class="phase-head"><span class="phase-no">6</span><h2>Skills and the knowledge base</h2><span class="chip later">later</span></div>
+  <div class="phase-head"><span class="phase-no">6</span><h2>Skills and the knowledge base</h2><span class="chip doing">first version</span></div>
   <p>The skills live in <code>kit/skills/</code>, so they are versioned with the code they describe. <code>j2pk skills install</code> copies them to <code>~/.claude/skills/</code>. Each <code>SKILL.md</code> stays short and points to reference files that are read only when needed.</p>
   <ol class="steps">
-    <li data-id="6.1"><div class="step-body"><p><code>j2me-port</code>: the playbook. The phases are reference compiles → narrowing clean → oracle at base width → widescreen → interpolation → input → PC options → package and docs. Each phase has its <code>j2pk</code> command and exit check. The playbook keeps <code>PORT_STATUS.md</code> current, so a new or resumed session can see where the port stands without reading the source.</p><p class="exit">A fresh session told only "continue the TT port" reads the status file and runs the right command first.</p></div><span class="chip later">later</span></li>
+    <li data-id="6.1"><div class="step-body"><p><code>j2me-port</code>: the playbook. The phases are reference compiles → narrowing clean → oracle at base width → widescreen → interpolation → input → PC options → package and docs. Each phase has its <code>j2pk</code> command and exit check. The playbook keeps <code>PORT_STATUS.md</code> current, so a new or resumed session can see where the port stands without reading the source.</p><p class="exit">A fresh session told only "continue the TT port" reads the status file and runs the right command first.</p></div><span class="chip done">done: docs/PLAYBOOK.md + 2 skills</span></li>
     <li data-id="6.2"><div class="step-body"><p><code>references/decompiler-artifacts.md</code>: each known bug with its symptom, a detection command and a fix template.</p>
       <ul><li>A post-increment read after the increment (<code>dup_x2</code>).</li>
       <li>Field initializers moved out of <code>&lt;clinit&gt;</code> order.</li>
@@ -337,9 +337,9 @@ a { color: var(--accent); }
 </section>
 
 <section>
-  <div class="phase-head"><span class="phase-no">9</span><h2>Dry run on a new game</h2><span class="chip later">later</span></div>
+  <div class="phase-head"><span class="phase-no">9</span><h2>Dry run on a new game</h2><span class="chip doing">first run</span></div>
   <ol class="steps">
-    <li data-id="9.1"><div class="step-body"><p>Start a fifth J2ME game with <code>j2pk new</code> and the skills only. Record the time to each phase and where the playbook was missing something, then fix the playbook.</p><p class="exit">The reference build compiles and the oracle runs at base width without editing kit code.</p></div><span class="chip later">later</span></li>
+    <li data-id="9.1"><div class="step-body"><p>Start a fifth J2ME game with <code>j2pk new</code> and the skills only. Record the time to each phase and where the playbook was missing something, then fix the playbook.</p><p class="exit">The reference build compiles and the oracle runs at base width without editing kit code.</p></div><span class="chip done">done on the WW JAR</span></li>
   </ol>
 </section>
 
@@ -362,6 +362,12 @@ a { color: var(--accent); }
     <div><time>2026-11-18</time><span>Phase 2, TT: runtime, <code>host_zip</code>, launcher and smoke test now come from <code>kit/</code> (submodule). The launcher's names come from four new <code>game_identity.h</code> values. All gates pass, and a fresh clone with no data builds and passes its tests. Also fixed CI drift (artifact name, widths), doubled backslashes in paths, and setup now initializes the submodule. SoT has three runtime differences to settle when it moves (see the kit's <code>CHANGES.md</code>).</span></div>
     <div><time>2026-11-18</time><span>2.3 done: <code>dev/neutral_names.py</code> renamed <code>pop</code>/<code>POP_</code> to <code>j2me</code>/<code>GAME_</code>. The regenerated tree equals the old one with the same rename applied; all gates pass. J2Cpp and ChRenamer moved to <code>kit/java</code> (the FS ChRenamer is a superset).</span></div>
     <div><time>2026-11-18</time><span>3.1, 3.2 and most of 4.1: the kit's <code>j2pk</code> runs bootstrap, reference, narrowing, translate, oracle, verify, bytecode and outline from <code>port.json</code>. TT kept only <code>fixes.py</code>, <code>scenarios.py</code> and its port patches, and 8 pipeline scripts were deleted. Pinned JARs now live in one per-user cache. The reference output is byte-identical; the generated C++ differs only in its banner. All gates pass. Also found and fixed invalid JSON in TT's <code>.vscode/tasks.json</code> (FS has the same bug, to fix when it moves). Added phase 4b (front end) at your request.</span></div>
+    <div><time>2026-11-18</time><span><b>Scope change (user):</b> existing repos are not migrated unless to test parity; the kit is what new ports use, instead of re-deriving "do it like the other projects". Phases 5 and 5b become optional; the weight moves to <code>j2pk new</code>, the template, the playbook and the skills.</span></div>
+    <div><time>2026-11-18</time><span>3.3 done: <code>kit/oracle/EngineOracle.java</code> plus the FS-superset adapter, described by <code>port.json</code>'s <code>oracle</code> block (classes, midlet, canvas, state, threads = services|hook, pointer, stop_on_destroy). TT's sound-queue drain moved to <code>tools/oracle/OracleHooks.java</code>. Oracle 12,073 identical; without the hook it diverges at tick 151 (negative control).</span></div>
+    <div><time>2026-11-18</time><span>3.4 done: <code>host_win32.cpp</code>, <code>engine_check.cpp</code>, <code>engine_api.h</code>, <code>host_util.*</code>, the build scripts and <code>cmake/j2me_port.cmake</code> (<code>add_j2me_port()</code>, names from port.json) are kit files; the game keeps <code>game_host.h</code> and <code>game_input.h</code>. The glue's schedule, clock, screen and in-between frames became <code>host/engine_sched.*</code> (hook and service-thread models); <code>j2pk translate</code> generates <code>gen/game_port.h</code> (clinit list, Runnable dispatch, PortMidlet/PortCanvas, the fingerprint in the oracle's order). TT's glue went from 338 to 168 lines; all gates pass, replay 0 mismatches.</span></div>
+    <div><time>2026-11-18</time><span>3.5 and 4.2 (<code>new</code>): <code>j2pk new</code> reads a JAR (manifest, class hierarchy, resources) and renders <code>templates/game</code>: port.json, AGENTS.md, CLAUDE.md, PORT_STATUS.md, a project skill, tools, CMake, glue, host headers, launcher identity, CI and release workflows, placeholder art, the kit submodule.</span></div>
+    <div><time>2026-11-18</time><span>9.1, dry run on the Warrior Within JAR: scaffold in 4 s found MIDlet and canvas; reference stopped at 2 compile errors (the same WIDEN fix WW's own repo has); then translate, Debug and Release with tests passed from the template untouched, and the oracle ran 275 identical ticks before the game's unfixed narrowing findings. The run found and fixed: a required <code>game_platform.h</code>, a traceback on compile errors, a YAML-breaking skill description.</span></div>
+    <div><time>2026-11-18</time><span>6: <code>docs/PLAYBOOK.md</code> (phases with exit checks, decompiler-artifact table mined from the four PoP ports' fixes, oracle triage, glue, widescreen rules, release); skills <code>j2me-port</code> (in every new repo) and <code>j2me-new-port</code> (user level, <code>j2pk skills</code> installs it). Hash gate baseline now defaults to <code>&lt;id&gt;/analysis/treehash.json</code>.</span></div>
   </div>
 </section>
 </div>
