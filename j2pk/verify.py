@@ -1,8 +1,9 @@
-"""j2pk verify [--stages a,b] [--baseline F] [--save-baseline F]: every gate, one line each.
+"""j2pk verify [--stages a,b] [--baseline F] [--save-baseline [F]]: every gate, one line each.
 
 Stages: reference narrowing translate hash debug release oracle replay dist (default: all).
 Full logs: <id>/analysis/logs/<stage>.log; a summary in evidence.json there.
-  hash      generated trees (<id>/decompiled, src, port/gen) vs --baseline (or --save-baseline)
+  hash      generated trees (<id>/decompiled, src, port/gen) vs the baseline (default
+            <id>/analysis/treehash.json; --save-baseline writes it after a change you accept)
   replay    checker --verify-replay at the base width and port.json's wide_width, seeds 1 and 3
 """
 import argparse
@@ -24,7 +25,7 @@ def main(port, argv) -> int:
     ap = argparse.ArgumentParser(prog="j2pk verify")
     ap.add_argument("--stages", default=",".join(ALL))
     ap.add_argument("--baseline", type=Path)
-    ap.add_argument("--save-baseline", type=Path)
+    ap.add_argument("--save-baseline", type=Path, nargs="?", const=True)
     ap.add_argument("--replay-ticks", type=int, default=2500)
     a = ap.parse_args(argv)
     logs, root = port.logs, port.root
@@ -46,11 +47,16 @@ def main(port, argv) -> int:
 
     def hash_stage():
         t0 = time.time()
+        default = port.analysis / "treehash.json"
         if a.save_baseline:
-            treehash.save(a.save_baseline, trees)
-        ok, msg = True, "no baseline given"
-        if a.baseline:
-            ok, msg = treehash.check(a.baseline, trees)
+            target = default if a.save_baseline is True else a.save_baseline
+            treehash.save(target, trees)
+            ok, msg = True, f"baseline saved: {target}"
+        else:
+            baseline = a.baseline or default
+            ok, msg = True, "no baseline yet (j2pk verify --stages hash --save-baseline)"
+            if baseline.exists():
+                ok, msg = treehash.check(baseline, trees)
         print(f"{'hash':16s} {'ok' if ok else 'FAIL':5s} {time.time() - t0:6.1f}s  {msg[:150]}", flush=True)
         results["hash"] = {"ok": ok, "last": msg}
         return ok
