@@ -358,4 +358,8 @@ bool decodePng(const std::uint8_t* data, std::size_t size, int& width, int& heig
 
 } // namespace j2me
 
+// The game's hand-written classes, if any (a MIDlet kept out of the translation, say): the game's
+// engine/game_platform.h, seen by the generated code. Optional.
+#if __has_include("game_platform.h")
 #include "game_platform.h"
+#endif

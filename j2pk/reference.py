@@ -265,7 +265,18 @@ def main(port, argv) -> int:
             print(f"wrote {len(texts)} files -> {out.relative_to(port.root)}", flush=True)
         build = tmp / "build"
         build.mkdir()
-        run([javac, "-nowarn", "-proc:none", "-encoding", "UTF-8", "--release", "8", *port.javac_opts,
-             "-cp", javatools.classpath(port.stubs), "-d", build, *sorted(port.src.rglob("*.java"))])
+        r = subprocess.run([str(c) for c in [javac, "-nowarn", "-proc:none", "-encoding", "UTF-8", "--release", "8",
+                            *port.javac_opts, "-cp", javatools.classpath(port.stubs), "-d", build,
+                            *sorted(port.src.rglob("*.java"))]], capture_output=True, text=True)
+        if r.returncode != 0:
+            log = port.logs / "compile-errors.txt"
+            log.write_text(r.stdout + r.stderr, encoding="utf-8")
+            errors = [l for l in (r.stdout + r.stderr).splitlines() if ": error:" in l]
+            for line in errors[:20]:
+                print("  " + line.replace(str(port.root) + chr(92), ""))
+            print(f"compile check: FAILED ({len(errors)} error(s); all of javac's output: {log.relative_to(port.root)})")
+            print("  decompiler artifacts: fix each in tools/fixes.py with its bytecode evidence (j2pk bytecode CLASS METHOD;"
+                  " kit/docs/PLAYBOOK.md lists the usual ones)")
+            return 1
         print("compile check: OK (0 errors)", flush=True)
     return 0
