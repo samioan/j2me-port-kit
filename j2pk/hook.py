@@ -17,8 +17,11 @@ PATCH_FILES = ("tools/port_patches.py", "tools/fixes.py")
 TMP = re.compile(r"(?:^|[\s\"'=(:;|&>])/tmp(?:/|\b)")
 
 
-def tell(reason: str) -> None:
-    print(json.dumps({"decision": "block", "reason": reason}))
+def tell(reason: str, event: str = "PostToolUse") -> None:
+    """PostToolUse reads decision/reason; PostToolUseFailure takes additionalContext."""
+    out = {"decision": "block", "reason": reason} if event == "PostToolUse" else {}
+    out["hookSpecificOutput"] = {"hookEventName": event, "additionalContext": reason}
+    print(json.dumps(out))
 
 
 def main(_port, argv) -> int:
@@ -46,7 +49,7 @@ def main(_port, argv) -> int:
         if TMP.search(command):
             tell("This command uses /tmp. In Git Bash /tmp is not the temp folder that Windows programs "
                  "(python, java, cmake) see, so files written there seem to vanish or come from an old run. "
-                 "Use the session scratchpad or <id>/analysis instead.")
+                 "Use the session scratchpad or <id>/analysis instead.", data.get("hook_event_name") or "PostToolUse")
         return 0
     print(f"unknown hook event {event!r}", file=sys.stderr)
     return 0

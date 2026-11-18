@@ -46,6 +46,12 @@
         "matcher": "Bash|PowerShell",
         "hooks": [{"type": "command", "command": "python \"$CLAUDE_PROJECT_DIR/kit/j2pk.py\" hook post-shell", "timeout": 10}]
       }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [{"type": "command", "command": "python \"$CLAUDE_PROJECT_DIR/kit/j2pk.py\" hook post-shell", "timeout": 10}]
+      }
     ]
   }
 }
