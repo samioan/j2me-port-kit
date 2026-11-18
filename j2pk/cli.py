@@ -1,0 +1,46 @@
+"""j2pk <command> [args]   (run from a game repo; the repo is found by its port.json)
+
+  bootstrap                 provision Vineflower and the MIDP API stubs (shared cache), check Java
+  reference [--jar PATH]    extract, decompile, rename, apply tools/fixes.py, compile-check
+  narrowing                 narrowing casts and call targets vs the original; new findings only
+  translate [--vanilla]     apply tools/port_patches.py + port_java, translate to <id>/port/gen
+  build [Debug|Release]     the native build and its tests (<id>/port/build.bat)
+  oracle [--seeds ..]       original class files vs the Release checker, tick by tick
+  verify [--stages ..]      every gate, one line each (logs in <id>/analysis/logs)
+  bytecode CLASS [METHOD]   original bytecode of a class (or one method)
+  outline CLASS [--big N | --calls NAME]
+  config                    print the resolved configuration
+"""
+import subprocess
+import sys
+
+from . import config
+
+
+def main(argv=None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if not argv or argv[0] in ("help", "-h", "--help"):
+        print(__doc__)
+        return 0
+    cmd, rest = argv[0], argv[1:]
+    port = config.load()
+    if cmd == "bootstrap":
+        from . import javatools
+        javatools.bootstrap(port.root)
+        return 0
+    if cmd == "config":
+        for k in sorted({**config.DEFAULTS, **port.data}):
+            print(f"{k:22s} {getattr(port, k)!r}")
+        print(f"{'root':22s} {port.root}")
+        return 0
+    if cmd == "build":
+        cfg = rest[0] if rest else "Debug"
+        return subprocess.run(["cmd", "/c", str(port.game / "port" / "build.bat"), cfg]).returncode
+    modules = {"reference": "reference", "narrowing": "narrowing", "translate": "translate", "oracle": "oracle",
+               "verify": "verify", "bytecode": "bytecode", "outline": "outline"}
+    if cmd not in modules:
+        print(f"unknown command {cmd!r}\n{__doc__}")
+        return 2
+    import importlib
+    mod = importlib.import_module(f"j2pk.{modules[cmd]}")
+    return mod.main(port, rest) or 0

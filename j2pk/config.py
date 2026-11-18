@@ -1,0 +1,138 @@
+"""A port's configuration: port.json at the game repo's root.
+
+Required keys: id, title, jar, sha256.  Optional keys and their defaults are in DEFAULTS.
+Paths are derived from the repo root and the id, the layout every port shares:
+
+    <root>/port.json
+    <root>/roms/<jar>                  the player's JAR (ignored by git)
+    <root>/<id>/extracted|decompiled|src|analysis|docs|port
+    <root>/tools/fixes.py              asserting decompiler fixes (PATCHES, WIDEN, ...)
+    <root>/tools/port_patches.py       desktop patches (PORT_PATCHES)
+    <root>/tools/port_java/            port classes added before translation
+    <root>/tools/scenarios.py          the oracle's system properties and key scripts
+    <root>/kit/                        this kit (a submodule)
+"""
+import json
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+KIT = Path(__file__).resolve().parent.parent
+
+DEFAULTS = {
+    "package": "",                      # package of the game's classes ("" = default package)
+    "emit": [],                         # classes J2Cpp translates (port_java classes are added)
+    "native_stubs": ["PortNative"],     # port_java classes implemented in C++, never translated
+    "extracted_marker": None,           # a file that shows the JAR is extracted (default: any .class)
+    "vineflower_opts": [],              # extra Vineflower options for the renamed decompile
+    "typecode_class_prefix": "",        # "L" when class names collide with primitive codes (i, b, c...)
+    "javac_opts": [],                   # extra javac options for the compile check
+    "stubs": ["cldcapi11.jar", "midpapi20.jar", "nokiaui.jar"],
+    "base_width": 0,
+    "wide_width": 0,                    # the wide width the gates check (replay)
+    "check_exe": None,                  # default: pop_<id>_check.exe
+}
+
+
+@dataclass
+class Port:
+    root: Path
+    data: dict = field(default_factory=dict)
+
+    def __getattr__(self, key):
+        d = self.__dict__.get("data", {})
+        if key in d:
+            return d[key]
+        if key in DEFAULTS:
+            return DEFAULTS[key]
+        raise AttributeError(key)
+
+    # ---- layout
+    @property
+    def game(self) -> Path:
+        return self.root / self.id
+
+    @property
+    def extracted(self) -> Path:
+        return self.game / "extracted"
+
+    @property
+    def src(self) -> Path:
+        return self.game / "src"
+
+    @property
+    def decompiled(self) -> Path:
+        return self.game / "decompiled"
+
+    @property
+    def analysis(self) -> Path:
+        return self.game / "analysis"
+
+    @property
+    def docs(self) -> Path:
+        return self.game / "docs"
+
+    @property
+    def gen(self) -> Path:
+        return self.game / "port" / "gen"
+
+    @property
+    def jar_path(self) -> Path:
+        return self.root / "roms" / self.jar
+
+    @property
+    def tools(self) -> Path:
+        return self.root / "tools"
+
+    @property
+    def checker(self) -> Path:
+        name = self.check_exe or f"pop_{self.id}_check.exe"
+        return self.game / "port" / "build" / "Release" / name
+
+    @property
+    def logs(self) -> Path:
+        p = self.analysis / "logs"
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+
+def find_root(start: Path | None = None) -> Path:
+    """The game repo: $J2PK_REPO, else the first directory with port.json from `start` (cwd) up,
+    else the kit's parent (the kit is a submodule at <repo>/kit)."""
+    env = os.environ.get("J2PK_REPO")
+    if env:
+        return Path(env).resolve()
+    p = (start or Path.cwd()).resolve()
+    for d in [p, *p.parents]:
+        if (d / "port.json").is_file():
+            return d
+    if (KIT.parent / "port.json").is_file():
+        return KIT.parent
+    raise SystemExit("no port.json found (run inside a game repo, or set J2PK_REPO)")
+
+
+def load(root: Path | None = None) -> Port:
+    root = root or find_root()
+    data = json.loads((root / "port.json").read_text(encoding="utf-8"))
+    for key in ("id", "title", "jar", "sha256"):
+        if key not in data:
+            raise SystemExit(f"port.json: missing {key!r}")
+    unknown = set(data) - set(DEFAULTS) - {"id", "title", "jar", "sha256", "build", "$comment"}
+    if unknown:
+        raise SystemExit(f"port.json: unknown key(s) {sorted(unknown)}")
+    return Port(root=root, data=data)
+
+
+def game_module(port: Port, name: str):
+    """Import tools/<name>.py of the game repo (None if it does not exist)."""
+    import importlib.util
+    import sys
+    path = port.tools / f"{name}.py"
+    if not path.exists():
+        return None
+    if str(port.tools) not in sys.path:
+        sys.path.insert(0, str(port.tools))
+    spec = importlib.util.spec_from_file_location(f"game_{name}", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod

@@ -6,9 +6,12 @@ import tempfile
 from pathlib import Path
 
 repo, gid, seed, ticks, names = Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
-sys.path.insert(0, str(repo / "tools"))
-import check_engine as ce  # noqa: E402
-from decompile import find_java  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from j2pk import config, javatools  # noqa: E402
+from j2pk.compat import check_engine_ns  # noqa: E402
+
+ce = check_engine_ns(config.load(repo.resolve()))
+find_java = javatools.find_java
 
 java = Path(find_java())
 javac = java.with_name("javac.exe")
