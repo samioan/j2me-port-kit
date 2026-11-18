@@ -99,7 +99,7 @@ a { color: var(--accent); }
   <h1>J2ME Port Kit Plan</h1>
   <p class="lede">Move what your J2ME ports share into one toolkit, put the lessons into Claude skills, and give the pipeline one command-line tool with short output. The scope is 16 games in 10 repos: everything on GitHub plus the four local Prince of Persia ports. Each step lists the files it touches and the check that has to pass before the next step starts.</p>
   <div class="statusline">
-    <span>Status: <b id="overall">Phase 2 done for the pilot; Phase 3 next</b></span>
+    <span>Status: <b id="overall">Pilot: phases 2, 3.2 and most of 4.1 done; 3.3 next</b></span>
     <span>Pilot game: <b>The Two Thrones</b></span>
     <span>Updated <b>2026-11-18</b></span>
   </div>
@@ -209,25 +209,25 @@ a { color: var(--accent); }
 </section>
 
 <section>
-  <div class="phase-head"><span class="phase-no">2</span><h2>Move the shared code verbatim</h2><span class="chip doing">pilot done</span></div>
+  <div class="phase-head"><span class="phase-no">2</span><h2>Move the shared code verbatim</h2><span class="chip done">pilot done</span></div>
   <ol class="steps">
     <li data-id="2.1"><div class="step-body"><p>For every file in the identical and near-identical groups, diff all four copies. Take the superset (usually Forgotten Sands or The Two Thrones). Note any copy-specific line and whether the superset still covers that game.</p><p class="exit">A merge note per file in the kit's <code>CHANGES.md</code>; no game-specific string left in a kit file.</p></div><span class="chip done">runtime, launcher</span></li>
     <li data-id="2.2"><div class="step-body"><p>Add the kit to TT as a submodule. Point TT's CMake and tool scripts at <code>kit/runtime</code>, <code>kit/launcher</code>, <code>kit/java</code>, and delete TT's copies.</p><p class="exit">The Phase 1 checks: identical hashes, Debug and Release builds, launcher smoke test, oracle, replay, package check.</p></div><span class="chip done">done</span></li>
-    <li data-id="2.3"><div class="step-body"><p>Rename the runtime namespace <code>pop</code> and the <code>POP_</code> macros to neutral names in J2Cpp, the runtime, the launcher and the glue. This is a deliberate change, so the hash check is replaced by: the generated tree is identical after the same rename is applied to the baseline, and the oracle and replay results are unchanged. Soul of Darkness (<code>namespace sod</code>) can join only after this step.</p><p class="exit">TT oracle 12,073 identical, replay 0 mismatches, a fresh clone builds.</p></div><span class="chip next">next</span></li>
+    <li data-id="2.3"><div class="step-body"><p>Rename the runtime namespace <code>pop</code> and the <code>POP_</code> macros to neutral names in J2Cpp, the runtime, the launcher and the glue. This is a deliberate change, so the hash check is replaced by: the generated tree is identical after the same rename is applied to the baseline, and the oracle and replay results are unchanged. Soul of Darkness (<code>namespace sod</code>) can join only after this step.</p><p class="exit">TT oracle 12,073 identical, replay 0 mismatches, a fresh clone builds.</p></div><span class="chip done">done</span></li>
   </ol>
 </section>
 
 <section>
-  <div class="phase-head"><span class="phase-no">3</span><h2>Parametrize what differs only in values</h2><span class="chip later">later</span></div>
+  <div class="phase-head"><span class="phase-no">3</span><h2>Parametrize what differs only in values</h2><span class="chip doing">in progress</span></div>
   <ol class="steps">
     <li data-id="3.1"><div class="step-body"><p>Write the <code>port.json</code> schema and TT's file. Fields:</p>
       <ul><li><code>id</code>, <code>title</code>, <code>year</code>, <code>exe</code>, <code>launcher_exe</code>, <code>version</code></li>
       <li><code>jar</code>, <code>sha256</code>, <code>midlet</code>, <code>platform</code>, <code>sys_props</code></li>
       <li><code>screen</code> (base width and height), <code>widths</code>, <code>native_fps</code></li>
       <li><code>class_order</code>, <code>state_field</code>, <code>vineflower_opts</code>, <code>stubs</code></li></ul>
-      <p class="exit"><code>j2pk config --check</code> validates it; nothing reads it yet.</p></div><span class="chip later">later</span></li>
-    <li data-id="3.2"><div class="step-body"><p>Python tools: split <code>build_reference.py</code> into a kit core and a game <code>tools/reference.py</code> that holds only PATCHES, WIDEN, COND_CASTS and OVERLOADS. Treat <code>check_engine.py</code> the same way (kit core, game <code>scenarios.py</code>), and <code>gen_port.py</code>, <code>bootstrap.py</code>, <code>decompile.py</code>, <code>make_art.py</code> and <code>gen_docs.py</code> read <code>port.json</code>.</p><p class="exit">Identical <code>tt/src</code> and <code>tt/port/gen</code> hashes; same oracle result.</p></div><span class="chip later">later</span></li>
-    <li data-id="3.3"><div class="step-body"><p>Oracle: <code>EngineOracle.java</code> reads class order, MIDlet, screen, state field and input mapping from system properties that <code>check_engine</code> passes from <code>port.json</code>. Keep the per-game behaviour, such as Forgotten Sands' pointer events and the destroyed flag, as switches.</p><p class="exit">TT oracle 12,073 identical.</p></div><span class="chip later">later</span></li>
+      <p class="exit"><code>j2pk config</code> loads and validates it (unknown keys are refused).</p></div><span class="chip done">done</span></li>
+    <li data-id="3.2"><div class="step-body"><p>Python tools: split <code>build_reference.py</code> into a kit core and a game <code>tools/reference.py</code> that holds only PATCHES, WIDEN, COND_CASTS and OVERLOADS. Treat <code>check_engine.py</code> the same way (kit core, game <code>scenarios.py</code>), and <code>gen_port.py</code>, <code>bootstrap.py</code>, <code>decompile.py</code>, <code>make_art.py</code> and <code>gen_docs.py</code> read <code>port.json</code>.</p><p class="exit">Identical <code>tt/src</code> and <code>tt/port/gen</code> hashes; same oracle result.</p></div><span class="chip done">done (with 4.1)</span></li>
+    <li data-id="3.3"><div class="step-body"><p>Oracle: <code>EngineOracle.java</code> reads class order, MIDlet, screen, state field and input mapping from system properties that <code>check_engine</code> passes from <code>port.json</code>. Keep the per-game behaviour, such as Forgotten Sands' pointer events and the destroyed flag, as switches.</p><p class="exit">TT oracle 12,073 identical.</p></div><span class="chip next">next</span></li>
     <li data-id="3.4"><div class="step-body"><p>Native host: <code>host_win32.cpp</code>, <code>engine_check.cpp</code> and <code>engine_api.h</code> move to <code>kit/host</code>. Game values go in a game header, <code>game_host.h</code>: widths, native fps, action table, pointer support, options overlay and paths. Do the same for <code>build_dist.bat</code> and <code>check_dist.ps1</code>, which read the exe names from <code>port.json</code>. A CMake function <code>add_j2me_port()</code> replaces the repeated CMake blocks.</p><p class="exit">Release build; package check; launcher smoke test; replay 0 mismatches at 352 and one wide width; a windowed start shows the title screen.</p></div><span class="chip later">later</span></li>
     <li data-id="3.5"><div class="step-body"><p>Templates: move CI, <code>.vscode</code>, <code>.gitignore</code>, <code>setup.ps1</code> and the README/AGENTS skeletons into <code>templates/</code>, filled from <code>port.json</code>. Fix the TT CI drift while doing it.</p><p class="exit"><code>j2pk sync --check</code> reports no drift for TT.</p></div><span class="chip later">later</span></li>
   </ol>
@@ -254,8 +254,17 @@ a { color: var(--accent); }
     </tbody>
   </table></div>
   <ol class="steps">
-    <li data-id="4.1"><div class="step-body"><p>Wrap the existing stages first (<code>reference</code>, <code>translate</code>, <code>build</code>, <code>oracle</code>, <code>verify</code>) and move the rescued <code>dev/</code> tools behind <code>errors</code>, <code>method</code>, <code>bisect</code>.</p><p class="exit">A full TT <code>j2pk verify</code> prints under 15 lines and gives the same results as Phase 1.</p></div><span class="chip later">later</span></li>
+    <li data-id="4.1"><div class="step-body"><p>Wrap the existing stages first (<code>reference</code>, <code>translate</code>, <code>build</code>, <code>oracle</code>, <code>verify</code>) and move the rescued <code>dev/</code> tools behind <code>errors</code>, <code>method</code>, <code>bisect</code>.</p><p class="exit">A full TT <code>j2pk verify</code> prints under 15 lines and gives the same results as Phase 1.</p></div><span class="chip doing">verify done; errors, method, bisect to do</span></li>
     <li data-id="4.2"><div class="step-body"><p><code>new</code>, <code>sync</code>, <code>status</code> and <code>docs</code>.</p><p class="exit"><code>j2pk new</code> on the TT JAR into a temp folder produces a repo that builds its reference source.</p></div><span class="chip later">later</span></li>
+  </ol>
+</section>
+
+<section>
+  <div class="phase-head"><span class="phase-no">4b</span><h2>A front end for the kit</h2><span class="chip later">later</span></div>
+  <p>Built on top of <code>j2pk</code>, so the front end only reads the files the commands write (<code>evidence.json</code>, logs, <code>PORT_STATUS.md</code>) and starts the same commands. It adds no second way of doing anything.</p>
+  <ol class="steps">
+    <li data-id="4b.1"><div class="step-body"><p><code>j2pk ui</code>: a terminal menu. Pick a game; each gate shows pass, fail or not run, with its time and last result. One key runs a stage, another opens the log of the last failure. Python stdlib only, so it also works inside a Claude Code session.</p><p class="exit">Running and reading every TT gate works from the menu alone.</p></div><span class="chip later">later</span></li>
+    <li data-id="4b.2"><div class="step-body"><p><code>j2pk dashboard</code>: a local page served by a stdlib Python server. It shows every port on one screen: kit version and drift, gate status and tick counts, the roadmap phase, buttons for verify, build and package, and a log viewer.</p><p class="exit">After Phase 5, all translated ports appear with their latest results; a run started from the page shows its log while it runs.</p></div><span class="chip later">later</span></li>
   </ol>
 </section>
 
@@ -351,6 +360,8 @@ a { color: var(--accent); }
     <div><time>2026-11-18</time><span>Phase 0: kit repo created with 20 rescued tools (<code>dev/README.md</code> lists which still hard-code paths); docs JSON moved into the TT, FS and WW repos.</span></div>
     <div><time>2026-11-18</time><span>Phase 1, TT baseline (seconds): reference 10.1, narrowing 6.9, translate 3.0, Debug 9.0, Release 7.9, oracle 18.8 (12,073 ticks), replay 0 mismatches at 352 and 740, package 7.9. Hashes stable across two runs. Narrowing's 5 findings went into <code>tt/docs/narrowing_accepted.txt</code>, and the gate now fails only on new findings. Found the ROADMAP contradicting itself (5 findings vs "0 findings").</span></div>
     <div><time>2026-11-18</time><span>Phase 2, TT: runtime, <code>host_zip</code>, launcher and smoke test now come from <code>kit/</code> (submodule). The launcher's names come from four new <code>game_identity.h</code> values. All gates pass, and a fresh clone with no data builds and passes its tests. Also fixed CI drift (artifact name, widths), doubled backslashes in paths, and setup now initializes the submodule. SoT has three runtime differences to settle when it moves (see the kit's <code>CHANGES.md</code>).</span></div>
+    <div><time>2026-11-18</time><span>2.3 done: <code>dev/neutral_names.py</code> renamed <code>pop</code>/<code>POP_</code> to <code>j2me</code>/<code>GAME_</code>. The regenerated tree equals the old one with the same rename applied; all gates pass. J2Cpp and ChRenamer moved to <code>kit/java</code> (the FS ChRenamer is a superset).</span></div>
+    <div><time>2026-11-18</time><span>3.1, 3.2 and most of 4.1: the kit's <code>j2pk</code> runs bootstrap, reference, narrowing, translate, oracle, verify, bytecode and outline from <code>port.json</code>. TT kept only <code>fixes.py</code>, <code>scenarios.py</code> and its port patches, and 8 pipeline scripts were deleted. Pinned JARs now live in one per-user cache. The reference output is byte-identical; the generated C++ differs only in its banner. All gates pass. Also found and fixed invalid JSON in TT's <code>.vscode/tasks.json</code> (FS has the same bug, to fix when it moves). Added phase 4b (front end) at your request.</span></div>
   </div>
 </section>
 </div>
