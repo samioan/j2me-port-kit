@@ -2,6 +2,7 @@
 
   new DIR --jar J --id X --title T --screen WxH
                             a new port repository from a JAR (anywhere; see j2pk new --help)
+  skills                    install the kit's Claude skills (skills/) into ~/.claude/skills
   bootstrap                 provision Vineflower and the MIDP API stubs (shared cache), check Java
   reference [--jar PATH]    extract, decompile, rename, apply tools/fixes.py, compile-check
   narrowing                 narrowing casts and call targets vs the original; new findings only
@@ -28,6 +29,15 @@ def main(argv=None) -> int:
     if cmd == "new":
         from . import new
         return new.main(None, rest)
+    if cmd == "skills":
+        import shutil
+        from pathlib import Path
+        dest = Path.home() / ".claude" / "skills"
+        for skill in sorted((config.KIT / "skills").iterdir()):
+            if (skill / "SKILL.md").is_file():
+                shutil.copytree(skill, dest / skill.name, dirs_exist_ok=True)
+                print(f"installed {dest / skill.name}")
+        return 0
     port = config.load()
     if cmd == "bootstrap":
         from . import javatools

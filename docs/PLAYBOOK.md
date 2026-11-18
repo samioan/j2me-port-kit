@@ -1,0 +1,133 @@
+# J2ME port playbook
+
+How a phone game becomes a native Windows port with this kit. Each phase has an exit check; a port's
+`PORT_STATUS.md` says which phase it is in. Commands are `python kit/j2pk.py <command>` (written
+`j2pk` below) from the game repo.
+
+Working rules that keep sessions short:
+
+- Run `j2pk verify` (or `--stages a,b`) and read its one-line results; open a log in
+  `<id>/analysis/logs/` only when its gate fails, and then only the part that names the failure.
+- Never read whole generated files (`<id>/decompiled`, `src`, `port/gen`). Use `j2pk outline CLASS`
+  (member line ranges, `--calls NAME`), `j2pk bytecode CLASS METHOD`, and grep.
+- One change, then the gate that covers it. A fix without its gate result is not done.
+- Update `PORT_STATUS.md` before ending a session.
+
+## 0. New repository
+
+    python <kit>/j2pk.py new ../my-port --jar GAME.jar --id xx --title "Title" --screen 240x320 \
+        --exe xx --platform NokiaN73 --owner <github user>
+
+Reads the JAR (SHA-256, manifest, class hierarchy, resources), finds the MIDlet and the canvas, and
+writes the whole repo: `port.json`, `AGENTS.md`/`CLAUDE.md`, `PORT_STATUS.md`, `tools/`, the port's
+CMake, glue, host headers, launcher identity, CI and release workflows, placeholder art, and the kit
+as the `kit/` submodule. The screen size is the canvas size the game draws for (`getWidth()` in the
+decompiled canvas, or the handset's spec). Then `j2pk bootstrap`.
+
+Exit: `j2pk config` shows the port.
+
+## 1. Reference Java
+
+`j2pk reference` extracts the JAR (SHA-256 checked), decompiles it with Vineflower, renames with
+`names.map` (`kit/java/ChRenamer.java` on the class files' symbol tables), applies
+`tools/fixes.py`, and compile-checks `<id>/src` against the MIDP stubs.
+
+Compile errors are decompiler artifacts. Fix each in `tools/fixes.py` with its bytecode evidence
+(`j2pk bytecode CLASS METHOD`); never edit `src` or `decompiled`. The usual ones:
+
+| Symptom | Bytecode | Fix |
+|---|---|---|
+| `possible lossy conversion from int to char/byte/short` on a local | the local is stored with `istore`, no `i2c`/`i2b`/`i2s` | `WIDEN` the declaration to int |
+| a narrow local that wraps (loop counter, offset, accumulator, bit buffer) | `iadd`/`ior`/`ishl` with no narrowing before `istore` | `WIDEN` (found by `j2pk narrowing`, not by javac) |
+| `(short)(c ? K1 : K2)` | each constant stored directly (`sipush`) | `COND_CASTS` |
+| auto-unboxing, `(Integer)x` passed as int | `checkcast Integer; invokevirtual intValue` | `PATCHES`: make `.intValue()` explicit (CLDC has no unboxing) |
+| a call resolves to another overload (a short argument selects `m(short)`) | `invokevirtual m:(I)V` | `PATCHES`/`OVERLOADS`: cast the argument |
+| static field read before its initializer | `<clinit>` assigns in another order than Vineflower's field initializers | `PATCHES`: move the initializer (keep javac's `<clinit>` order) |
+| `call targets differ` naming the declaring class vs the receiver's | old compilers name the declaring class | accept in `narrowing_accepted.txt` with that reason |
+
+Same-named fields (obfuscators reuse `a` for every type) and return-type-only overloads are renamed
+automatically (`a_i`, `a_Ai`, `a_z`: name + type code). Rename the main classes in `names.map` once
+you know them (canvas, MIDlet, sprite, sound, tables); `port.json` keeps the JAR's class names.
+
+`j2pk narrowing` recompiles `src` and compares each method's narrowing casts and call targets with
+the original class files. Every new finding is either a fix or an accepted line with a reason.
+
+Exit: compile check OK; `j2pk narrowing` 0 new findings.
+
+## 2. The oracle (before any desktop change)
+
+`j2pk oracle` runs the ORIGINAL class files (`kit/oracle/EngineOracle.java` on a no-draw MIDP
+adapter, with `System`, `Thread` and `Random` rewritten to the oracle's clock and scheduler) against
+the translated engine's headless checker, with the same scripted input and seed, and compares a
+fingerprint of every static field, the canvas and every game object held in statics after every
+tick. Both sides follow one schedule: a tick ends at each paint, or after 100 ms of game clock.
+
+Describe the game in `port.json`'s `oracle` block (kit/oracle/EngineOracle.java documents each key):
+
+- `classes`: the fingerprint order (the generated `gen/game_port.h` follows it too).
+- `midlet`, `canvas`: found by `j2pk new`.
+- `state`: the canvas's static int state field (`j2pk outline CANVAS`; the switch in `paint`/`run`).
+- `threads`: `services` (each extra thread gets one slice per tick end; the default) or `hook`
+  (extra threads only recorded; the game services them by hand in `tools/oracle/OracleHooks.java`
+  and in `engine_glue.cpp`'s `Config::boundary`; use it when a thread blocks on a monitor).
+- `pointer`: `direct` or `portrait` for touch games; `stop_on_destroy` if the game exits itself.
+
+`tools/scenarios.py`: `SYS_PROPS` (platform, manifest values, screen) and `scenario(seed, ticks)`,
+a boot sequence to gameplay plus seeded key mashing (`kit/j2pk/script.py`).
+
+Triage of a divergence (the oracle prints the first differing tick and fields):
+
+1. A field differs from tick 0-1: static initializer order or values (`portClinitAll` order,
+   a `PATCHES` initializer fix), or a system/app property (`SYS_PROPS`, `game_host.h`).
+2. Narrow-value differences (a byte that should be 200, a short that wrapped): an unfixed narrowing
+   artifact; run `j2pk narrowing`.
+3. Differences right after input: key codes or `getGameAction` (adapter `Canvas` vs `midp.cpp`).
+4. Random-looking differences: `java.util.Random` seeding (both seed from the game clock) or a
+   string `hashCode`.
+5. Text layout: font metrics (the oracle reads the checker's `--font-metrics`).
+6. To tell a decompiler artifact from a translation bug, run the recompiled reference source
+   instead of the class files (`kit/dev/ref_oracle.py`): if it diverges too, it is the decompile.
+   `kit/dev/trace_cmp.py` diffs method-entry traces of one tick.
+
+Exit: `j2pk oracle` identical on all scenarios, gameplay states visited.
+
+## 3. The glue
+
+`<id>/port/engine/engine_glue.cpp` is the only C++ that sees game identifiers. The kit does the
+schedule, clock, screen and in-between frames (`kit/host/engine_sched.h`); the glue says which
+canvas, how threads run (`portRun`, generated), the start sequence (MIDlet `startApp`), the state
+and `inGameplay()`. `game_host.h` is the identity, frame rate and widths; `game_input.h` the controls.
+
+Exit: `<id>\port\build.bat Release`; the game plays; `j2pk oracle` still identical.
+
+## 4. Desktop changes
+
+Desktop features are `tools/port_patches.py` (asserting text patches on a copy of `src`) and
+`tools/port_java/` (added classes, e.g. `PortConfig` with the view width, `PortMenu`). Rules:
+
+- No field is added to the game's classes; port state lives in port classes.
+- At the original width with the original menus every helper returns the original value, so the
+  oracle still compares the shipped engine (`j2pk oracle` must stay identical).
+- Widescreen: never replace the original width globally. Centre the original layout for the frame
+  (translate the Graphics), widen only the world view: the camera centre and clamps, the visible
+  rectangle actors are culled against, the tile buffer and its blits. Menus and HUD stay at the
+  original width, centred; fill the sides (`PortNative.sides`).
+- Smooth motion: `PortNative.layerWorld/layerTiles/layerActor/layerScreen` label draw calls so the
+  host can interpolate between ticks; they never change state. `j2pk verify`'s replay gate checks
+  that interpolation reproduces every tick exactly.
+- In-game PC options: a port menu entry and state calling `PortNative.setting*` (see a finished
+  port's `PortMenu.java` for the pattern; it must use the game's own fonts).
+
+Exit: `j2pk verify` all gates.
+
+## 5. Release
+
+Real launcher art (`launcher/assets`, nothing from the game), README, `build_dist.bat`, CI green,
+`git tag vX.Y.Z` (the release workflow builds, packages and publishes; installed launchers update).
+
+## Reference ports
+
+`pop-tt-remastered` (Two Thrones: keys, hook thread model, widescreen and PC options),
+`pop-fs-remastered` (Forgotten Sands: touch, service threads), `pop-ww-remastered`,
+`pop-sot-remastered`, `soul-of-darkness-remastered`. Look there for a worked example of a pattern,
+by grep, not by reading whole files.
