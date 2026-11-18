@@ -13,6 +13,7 @@
   bytecode CLASS [METHOD]   original bytecode of a class (or one method)
   outline CLASS [--big N | --calls NAME]
   config                    print the resolved configuration
+  ui [--once]               terminal menu: every port's gates, run one with a key, read its log
 """
 import subprocess
 import sys
@@ -38,6 +39,9 @@ def main(argv=None) -> int:
                 shutil.copytree(skill, dest / skill.name, dirs_exist_ok=True)
                 print(f"installed {dest / skill.name}")
         return 0
+    if cmd == "ui":
+        from . import ui
+        return ui.main(None, rest)
     port = config.load()
     if cmd == "bootstrap":
         from . import javatools
