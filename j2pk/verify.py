@@ -32,7 +32,8 @@ def main(port, argv) -> int:
     ap.add_argument("--stages", default=",".join(ALL))
     ap.add_argument("--baseline", type=Path)
     ap.add_argument("--save-baseline", type=Path, nargs="?", const=True)
-    ap.add_argument("--replay-ticks", type=int, default=2500)
+    ap.add_argument("--replay-ticks", type=int, default=None,
+                    help="ticks of the replay gate (default: tools/scenarios.py REPLAY_TICKS, else 2500)")
     a = ap.parse_args(argv)
     logs, root = port.logs, port.root
     j2pk = [sys.executable, str(KIT / "j2pk.py")]
@@ -70,14 +71,15 @@ def main(port, argv) -> int:
     def replay():
         sc = game_module(port, "scenarios")
         ok = True
+        ticks = a.replay_ticks or getattr(sc, "REPLAY_TICKS", 2500)  # long enough to reach gameplay
         widths = [0] + ([port.wide_width] if port.wide_width else [])
         for seed in (1, 3):
             script = logs / f"replay-script{seed}.txt"
-            write_script(script, sc.scenario(seed, a.replay_ticks))
+            write_script(script, sc.scenario(seed, ticks))
             for w in widths:
                 extra = ["--width", str(w)] if w else []
                 ok &= run(f"replay-s{seed}-{'base' if not w else w}",
-                          [port.checker, "--data", port.extracted, "--ticks", a.replay_ticks, "--seed", seed,
+                          [port.checker, "--data", port.extracted, "--ticks", ticks, "--seed", seed,
                            "--script", script, "--verify-replay", "--quiet", *checker_pointer(port), *extra])
         return ok
 

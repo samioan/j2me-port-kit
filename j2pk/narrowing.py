@@ -46,6 +46,11 @@ def methods(javap: Path, classpath: Path, cls: str):
             ctor = m.group(1) == cls.rsplit(".", 1)[-1] and all(w in ("public", "protected", "private") for w in prefix)
             pending = "<init>" if ctor else m.group(1)
             continue
+        if line == "  static {};":
+            # the static initializer (without this its code counted as the method javap printed before
+            # it, which differs between the original and a decompiler that orders methods otherwise)
+            pending = "<clinit>"
+            continue
         m = re.match(r"^    descriptor: (\S+)$", line)
         if m and pending:
             name, desc = pending, m.group(1)
@@ -175,6 +180,10 @@ def findings(port) -> tuple[list, int]:
                         if c != name:
                             break
                 if found is None:
+                    # a static initializer that only stores constants: javac folds them (ConstantValue)
+                    # and writes none, e.g. after reference.inline_init_helpers
+                    if name == "<clinit>" and not any(counts.values()):
+                        continue
                     print(f"{new}.{name}{desc}: not found in rebuilt classes")
                     bad += 1
                 elif any(found[op] != counts[op] for op in OPS):

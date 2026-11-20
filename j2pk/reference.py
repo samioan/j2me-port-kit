@@ -109,29 +109,118 @@ def clash_names(renames: list, merged_text: str, class_prefix: str) -> list[str]
 
 
 _INIT_CLASS = re.compile(r"\n([ \t]*)(?:private |static |final )*class \$Init \{\n(.*?)\n\1\}\n", re.S)
-# a plain `return EXPR;`, after unused reads of other constants into locals (`int v0 = j.j_;`: what
-# the bytecode loads and drops, no effect)
-_INIT_METHOD = re.compile(r"(?:private )?static [\w$\[\]]+ (value\d+)\(\) \{\s*(?:[\w$\[\]]+ v\d+ = [\w$.]+;\s*)*"
-                          r"return ([^;{}]*);\s*\}")
+_INIT_HEAD = re.compile(r"(?:private )?static [\w$\[\]]+ (value\d+)\(\) \{")
+_INIT_STATIC = re.compile(r"(?:private )?static [\w$\[\]]+ (v\d+);")
+_INIT_LOCAL = re.compile(r"[\w$\[\]]+ (v\d+) = (.*)", re.S)
+_INIT_STORE = re.compile(r"(v\d+) = (.*)", re.S)
+# what a local may hold to be moved into the expression that reads it, or dropped when nothing reads
+# it (the bytecode built it and let it go, no effect): a literal, an array literal, a name or field
+_INIT_PURE = re.compile(r"(?:new [\w$]+(?:\[\])+ \{.*\}|\{.*\}|-?[\w$.]+)", re.S)
+
+
+def _statements(body: str):
+    """The top-level statements of a method body without their `;`, or None if it has blocks."""
+    out, depth, cur = [], 0, []
+    for ch in body:
+        if ch in "({[":
+            depth += 1
+        elif ch in ")}]":
+            depth -= 1
+        if ch == ";" and depth == 0:
+            out.append("".join(cur).strip())
+            cur = []
+        else:
+            cur.append(ch)
+    return out if depth == 0 and not "".join(cur).strip() else None
+
+
+def _init_members(body: str):
+    """[(kind, name, text)] of an $Init class body: ("static", vN, "") and ("method", valueN, its
+    body), or None for anything else."""
+    out, i = [], 0
+    while True:
+        while i < len(body) and body[i].isspace():
+            i += 1
+        if i == len(body):
+            return out
+        if m := _INIT_STATIC.match(body, i):
+            out.append(("static", m.group(1), ""))
+            i = m.end()
+            continue
+        m = _INIT_HEAD.match(body, i)
+        if not m:
+            return None
+        depth, j = 1, m.end()
+        while j < len(body) and depth:
+            depth += {"{": 1, "}": -1}.get(body[j], 0)
+            j += 1
+        if depth:
+            return None
+        out.append(("method", m.group(1), body[m.end():j - 1]))
+        i = j
+
+
+def _init_values(body: str):
+    """{valueN: (expression, the static vN it stores or None)} for an $Init class body, or None
+    when a helper is more than pure locals, one store to a static of the class and a return."""
+    members = _init_members(body)
+    if not members:
+        return None
+    values = {}
+    for kind, name, text in members:
+        if kind != "method":
+            continue
+        stmts = _statements(text)
+        if not stmts or not stmts[-1].startswith("return "):
+            return None
+        ret, locals_, stored = stmts[-1][7:].strip(), {}, None
+        for st in stmts[:-1]:
+            if (m := _INIT_LOCAL.fullmatch(st)) and _INIT_PURE.fullmatch(m.group(2).strip()):
+                locals_[m.group(1)] = m.group(2).strip()
+            elif (m := _INIT_STORE.fullmatch(st)) and stored is None and ret == m.group(1):
+                stored, ret = m.group(1), m.group(2).strip()
+            else:
+                return None
+        for local, expr in locals_.items():
+            if len(re.findall(rf"\b{local}\b", ret)) > 1:
+                return None
+            ret = re.sub(rf"\b{local}\b", lambda _, e=expr: e, ret)
+        values[name] = (ret, stored)
+    return values
 
 
 def inline_init_helpers(texts: dict) -> int:
     """Sporeflower writes an interface constant its <clinit> computes (no ConstantValue attribute)
     as `int K = $Init.value0();` with a nested `$Init` class whose valueN() returns the value. J2Cpp
     does not translate nested classes: each use becomes the returned expression and the class goes.
-    Only when every helper is a plain `return EXPR;`. Returns the number of uses inlined."""
+    A helper may first build locals (moved into the expression that reads them; dropped when none
+    does: the bytecode built them and let them go) and may store its value in a static of $Init
+    that later helpers read (`v0 = new short[]{...}; return v0;`, then `return v0.length;`): that
+    static becomes the constant the helper initialises. Anything else is left for a fix.
+    Returns the number of uses inlined."""
     total = 0
     for name, text in texts.items():
         m = _INIT_CLASS.search(text)
         if not m:
             continue
-        body = m.group(2)
-        values = dict(_INIT_METHOD.findall(body))
-        if not values or _INIT_METHOD.sub("", body).strip():
-            continue  # something other than plain returns: leave it for a fix
+        values = _init_values(m.group(2))
+        if not values:
+            continue  # something else: leave it for a fix
+        statics, ok = {}, True
+        for helper, (_, stored) in values.items():
+            if stored:
+                use = re.search(rf"([\w$]+) = \$Init\.{helper}\(\);", text)
+                if not use:
+                    ok = False
+                    break
+                statics[stored] = use.group(1)
+        if not ok:
+            continue
         text = text[:m.start()] + "\n" + text[m.end():]
-        for helper, expr in values.items():
-            text, n = re.subn(rf"\$Init\.{helper}\(\)", expr.strip(), text)
+        for helper, (expr, _) in values.items():
+            for static, constant in statics.items():
+                expr = re.sub(rf"\b{static}\b", constant, expr)
+            text, n = re.subn(rf"\$Init\.{helper}\(\)", lambda _, e=expr: e, text)
             total += n
         texts[name] = text
     return total

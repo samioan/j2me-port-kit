@@ -64,6 +64,11 @@ Sporeflower fails a method. With Sporeflower:
   them (J2Cpp does not translate nested classes).
 - it may copy a shared exit block into two branches: `j2pk narrowing` then reports a call the
   original makes once more often ("rebuilt-only"). Accept it after the oracle agrees.
+- it drops code it proves unreachable: Gameloft's optimizer leaves repeated tests (`if (x == 50)`
+  right after a test that returned on it) and branches on constant flags, so narrowing reports
+  calls only the original makes ("original-only"). Trace every such finding in the bytecode before
+  accepting it: on N.O.V.A. one was a live `if (f())` it dropped, keeping only the else branch
+  (`nova-remastered` `tools/fixes.py`), on a path the oracle's fuzz never took.
 - it declares fields in its own order: `translate` and `bisect` fingerprint them in the class
   files' order (`field_order`), so the oracle compares like with like.
 - port patches and fixes are written against its text, not Vineflower's (indentation, `vN` and
@@ -136,7 +141,10 @@ Describe the game in `port.json`'s `oracle` block (kit/oracle/EngineOracle.java 
 - `state`: the canvas's static int state field (`j2pk outline CANVAS`; the switch in `paint`/`run`).
 - `threads`: `services` (each extra thread gets one slice per tick end; the default) or `hook`
   (extra threads only recorded; the game services them by hand in `tools/oracle/OracleHooks.java`
-  and in `engine_glue.cpp`'s `Config::boundary`; use it when a thread blocks on a monitor).
+  and in `engine_glue.cpp`'s `Config::boundary`; use it when a thread blocks on a monitor:
+  `Object.wait()` aborts in the runtime, N.O.V.A. Legacy's MIDlet thread waits for the frame's
+  `notifyAll` and is serviced at tick ends). The game thread is the canvas's Runnable, else the
+  first thread started.
 - `pointer`: `direct` or `portrait` for touch games; `stop_on_destroy` if the game exits itself.
   `rotated` for a portrait phone whose game draws its landscape picture turned a quarter turn into
   the portrait screen (each draw at `(480 - y, x)`; AC III): `oracle.width/height` stay portrait,
@@ -150,7 +158,9 @@ Describe the game in `port.json`'s `oracle` block (kit/oracle/EngineOracle.java 
   offscreen image the game draws into (Assassin's Creed doubles its 240x320 picture by hand).
 
 `tools/scenarios.py`: `SYS_PROPS` (platform, manifest values, screen) and `scenario(seed, ticks)`,
-a boot sequence to gameplay plus seeded key mashing (`kit/j2pk/script.py`).
+a boot sequence to gameplay plus seeded key mashing (`kit/j2pk/script.py`). Optional
+`DEFAULT_TICKS` (the oracle's length) and `REPLAY_TICKS` (the replay gate's, default 2500): both must
+reach well into gameplay (N.O.V.A. loads behind its logo for about 2050 ticks of 1 ms frames).
 
 Triage of a divergence (the oracle prints the first differing tick and fields; the full procedure,
 with scheduler failures and where each fix goes: [references/oracle-triage.md](references/oracle-triage.md)):

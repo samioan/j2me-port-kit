@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <initializer_list>
 #include <string>
@@ -48,6 +49,15 @@ struct Object {
     virtual jboolean equals(const Ref<Object>& other);
     virtual Ref<String> toString();
     Ref<Class> getClass();
+    // Monitors: the scheduler runs one Java thread at a time, so nothing ever waits to be notified.
+    // A thread that would block in wait() is not run as a thread (port.json oracle.threads "hook":
+    // the glue services it at tick ends); reaching wait() means that setup is missing.
+    void notify() {}
+    void notifyAll() {}
+    [[noreturn]] void wait() {
+        std::fprintf(stderr, "Object.wait() in a scheduled thread: use port.json oracle.threads \"hook\"\n");
+        std::abort();
+    }
 };
 
 template<class T> struct Ref {
@@ -418,6 +428,11 @@ struct Integer : Object {
     Ref<String> toString() override { return jstr(value); }
     static jint parseInt(const Ref<String>& s);
     static Ref<String> toString(jint v) { return jstr(v); }
+    static Ref<String> toHexString(jint v) {
+        char buf[9];
+        std::snprintf(buf, sizeof buf, "%x", static_cast<unsigned>(v));
+        return jstr(std::string(buf));
+    }
 };
 
 struct Math {
@@ -475,6 +490,25 @@ struct System {
             }
         }
     }
+    // Arrays passed as Object (a helper taking `Object src, Object dst`): the copy for the source's
+    // runtime element type; a destination of another type is java.lang.ArrayStoreException.
+    static void arraycopy(const Ref<Object>& src, jint srcPos, const Ref<Object>& dst, jint dstPos, jint n) {
+        if (!src.p || !dst.p) throwNullPointer();
+        if (copyAs<jbyte>(src, srcPos, dst, dstPos, n) || copyAs<jshort>(src, srcPos, dst, dstPos, n) ||
+            copyAs<jint>(src, srcPos, dst, dstPos, n) || copyAs<jchar>(src, srcPos, dst, dstPos, n) ||
+            copyAs<jlong>(src, srcPos, dst, dstPos, n) || copyAs<jboolean>(src, srcPos, dst, dstPos, n) ||
+            copyAs<Ref<Object>>(src, srcPos, dst, dstPos, n))
+            return;
+        throwJava("java.lang.ArrayStoreException", "arraycopy: not an array of a supported type");
+    }
+
+private:
+    template<class T> static bool copyAs(const Ref<Object>& src, jint srcPos, const Ref<Object>& dst, jint dstPos, jint n) {
+        if (!dynamic_cast<JArray<T>*>(src.p)) return false;
+        if (!dynamic_cast<JArray<T>*>(dst.p)) throwJava("java.lang.ArrayStoreException", "arraycopy: type mismatch");
+        arraycopy(jcast<Arr<T>>(src), srcPos, jcast<Arr<T>>(dst), dstPos, n);
+        return true;
+    }
 };
 
 struct Runtime : Object {
@@ -498,6 +532,7 @@ struct Thread : Object {
     static void sleep(jlong ms) { if (sleepHook) sleepHook(ms); }
     static void yield() { if (yieldHook) yieldHook(); }
     static Ref<Thread> currentThread() { return jnew<Thread>(); }
+    static jint activeCount() { return 1; } // as the oracle's OracleThread.activeCount
     static inline void (*startHook)(const Ref<Object>& runnable) = nullptr;
     static inline void (*sleepHook)(jlong ms) = nullptr;
     static inline void (*yieldHook)() = nullptr;
@@ -561,6 +596,7 @@ struct InputStream : Object {
     virtual void close() {}
     virtual void reset() {}
     virtual void mark(jint) {}
+    virtual jboolean markSupported() { return false; }
 };
 
 struct ByteArrayInputStream : InputStream {
@@ -575,6 +611,7 @@ struct ByteArrayInputStream : InputStream {
     jint available() override { return count - pos; }
     void reset() override { pos = markPos; }
     void mark(jint) override { markPos = pos; }
+    jboolean markSupported() override { return true; }
 };
 
 struct DataInputStream : InputStream {

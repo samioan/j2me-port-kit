@@ -124,6 +124,13 @@ struct DirectGraphics : Object {
     void getPixels(const Arr<jint>& pixels, jint offset, jint scan, jint x, jint y, jint w, jint h, jint format);
     void getPixels(const Arr<jshort>& pixels, jint offset, jint scan, jint x, jint y, jint w, jint h, jint format);
 };
+// com.nokia.mid.ui.DeviceControl: backlight and vibration requests; the desktop has neither.
+struct DeviceControl {
+    static void setLights(jint, jint) {}
+    static void flashLights(jlong) {}
+    static void startVibra(jint, jlong) {}
+    static void stopVibra() {}
+};
 struct DirectUtils {
     static Ref<DirectGraphics> getDirectGraphics(const Ref<Graphics>& g) { return jnew<DirectGraphics>(g); }
     static Ref<Image> createImage(jint w, jint h, jint argb);

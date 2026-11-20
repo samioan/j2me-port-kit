@@ -16,7 +16,8 @@ import javax.microedition.lcdui.Graphics;
  *     each runs until its next sleep/yield (one slice), which does not advance the clock. The native
  *     glue gives its service fibers the same slices. The game thread is the canvas's own Runnable.
  *   hook: they are recorded in `others` and never run; the game's OracleHooks.boundaryHook services
- *     them at tick ends, as the native glue does. The game thread is the first one started.
+ *     them at tick ends, as the native glue does. The game thread is the canvas's own Runnable,
+ *     else the first one started. Use it for a thread that waits on a monitor (Object.wait).
  */
 public class OracleThread {
     public static Runnable target;
@@ -44,7 +45,12 @@ public class OracleThread {
 
     public void start() {
         if (HOOK) {
-            if (target == null) target = runnable;
+            // the game thread is the canvas's own Runnable (a MIDlet may start another thread before
+            // it, N.O.V.A. Legacy); without one, the first thread started. The others keep start order.
+            if (runnable instanceof Canvas && !(target instanceof Canvas)) {
+                if (target != null) others.add(0, target);
+                target = runnable;
+            } else if (target == null) target = runnable;
             else others.add(runnable);
             return;
         }
@@ -92,6 +98,9 @@ public class OracleThread {
     public boolean isAlive() { return true; }
     public void join() {}
     public static OracleThread currentThread() { return new OracleThread(); }
+    /** A fixed count (the native runtime's Thread::activeCount): the number of live threads is the
+     *  scheduler's business, not the game's. */
+    public static int activeCount() { return 1; }
 
     public static void yield() {
         if (serviceBlock()) return;

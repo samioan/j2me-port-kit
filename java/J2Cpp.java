@@ -115,6 +115,11 @@ public final class J2Cpp {
         classes = ordered;
         for (JCClassDecl c : classes) j.assignMethodNames(c, classes);
         CLASS_NAMES.addAll(j.emit);
+        for (JCClassDecl c : classes) {
+            Set<String> own = new HashSet<>();
+            for (JCTree d : c.defs) if (d instanceof JCVariableDecl) own.add(((JCVariableDecl) d).name.toString());
+            for (String f : own) if (own.contains(f + "_")) CLASHING.add(f);
+        }
         Files.createDirectories(outDir);
         Files.write(outDir.resolve("game_gen.h"), j.header(classes).getBytes(StandardCharsets.UTF_8));
         for (JCClassDecl c : classes)
@@ -125,9 +130,13 @@ public final class J2Cpp {
     // ---------------------------------------------------------------- names and types
 
     static final Set<String> CLASS_NAMES = new HashSet<>();
+    /** Field names N that a class declares beside a field N_: where N needs mangling (a C++ word or a
+     *  class name) it becomes N_x, not N_ (a field d beside a class d and a field d_ in one class). */
+    static final Set<String> CLASHING = new HashSet<>();
 
     static String safe(String n) {
-        return CPP_RESERVED.contains(n) || CLASS_NAMES.contains(n) ? n + "_" : n;
+        if (!CPP_RESERVED.contains(n) && !CLASS_NAMES.contains(n)) return n;
+        return CLASHING.contains(n) ? n + "_x" : n + "_";
     }
 
     static String sigCode(Type t) {

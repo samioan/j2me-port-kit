@@ -124,18 +124,96 @@ def field_order(port, javap) -> str:
     return "\n".join(lines) + "\n"
 
 
-def cpp_member(name: str, class_names) -> str:
+def cpp_member(name: str, class_names, clashing=()) -> str:
     """A field's C++ name, as J2Cpp's safe(): a trailing _ when it is a C++ reserved word (J2Cpp's
-    CPP_RESERVED, read from its source) or an emitted class's name."""
+    CPP_RESERVED, read from its source) or an emitted class's name; _x when some class declares
+    both name and name_ (clashing: J2Cpp's CLASHING, clashing_fields)."""
     text = (KIT / "java" / "J2Cpp.java").read_text(encoding="utf-8")
     block = text[text.index("CPP_RESERVED = new HashSet<>(Arrays.asList("):]
     reserved = set(re.findall(r'"(\w+)"', block[:block.index("));")]))
-    return name + "_" if name in reserved or name in set(class_names) else name
+    if name not in reserved and name not in set(class_names):
+        return name
+    return name + "_x" if name in set(clashing) else name + "_"
+
+
+_MEMBER_FIELD = re.compile(r"((?:(?:public|private|protected|static|final|transient|volatile)\s+)*)"
+                           r"[\w$\[\]<>.]+\s+[\w$]+\s*=")
+_MEMBER_STATIC_BLOCK = re.compile(r"static\s*\{")
+
+
+def _members(text: str):
+    """(is an interface, [member chunks]) of a class's source: the lines at the member indent
+    (Vineflower 3 spaces, Sporeflower 4), each running to the next member."""
+    lines = text.splitlines()
+    head = next((k for k, l in enumerate(lines) if l[:1].strip() and re.search(r"\b(class|interface)\b", l)), None)
+    if head is None:
+        return False, []
+    interface = re.search(r"\binterface\b", lines[head]) is not None
+    indent = next((len(l) - len(l.lstrip(" ")) for l in lines[head + 1:] if l.strip()), 0)
+    if not indent:
+        return interface, []
+    chunks, cur = [], None
+    for l in lines[head + 1:]:
+        if len(l) > indent and l[:indent] == " " * indent and l[indent] != " ":
+            cur = [l[indent:]]
+            chunks.append(cur)
+        elif cur is not None:
+            cur.append(l)
+    return interface, chunks
+
+
+_FIELD_DECL = re.compile(r"(?:(?:public|private|protected|static|final|transient|volatile)\s+)*"
+                         r"[\w$\[\]<>.]+\s+([\w$]+)\s*[=;]")
+
+
+def declared_fields(text: str) -> set:
+    """The names of the fields a class's source declares."""
+    return {m.group(1) for c in _members(text)[1] if (m := _FIELD_DECL.match(c[0]))}
+
+
+def clashing_fields(sources) -> set:
+    """Field names N some class declares beside a field N_ (J2Cpp's CLASHING)."""
+    out = set()
+    for text in sources:
+        own = declared_fields(text)
+        out |= {f for f in own if f + "_" in own}
+    return out
+
+
+def static_initializers(text: str) -> str:
+    """The static field initializers and static blocks of a class's source (all of an interface's
+    fields are static), joined: what its <clinit> runs. Members are the lines at the member indent
+    (Vineflower 3 spaces, Sporeflower 4), each running to the next member."""
+    interface, chunks = _members(text)
+    out = []
+    for c in chunks:
+        first = c[0]
+        if _MEMBER_STATIC_BLOCK.match(first):
+            out.append("\n".join(c))
+        elif (m := _MEMBER_FIELD.match(first)) and (interface or "static" in m.group(1).split()):
+            out.append("\n".join(c))
+    return "\n".join(out)
+
+
+def clinit_order(emit, sources: dict) -> list:
+    """The emitted classes in emit order, except that a class whose static initializers read
+    another emitted class (`int i_ = n.a;`) comes after it, as the JVM's first-use initialization
+    has it. A cycle keeps emit order. sources: {class: source text}."""
+    deps = {}
+    for c in emit:
+        init = static_initializers(sources.get(c, ""))
+        deps[c] = {d for d in emit if d != c and re.search(rf"(?<![\w$.]){re.escape(d)}\s*\.", init)}
+    order, left = [], list(emit)
+    while left:
+        ready = next((c for c in left if deps[c] <= set(order)), left[0])
+        order.append(ready)
+        left.remove(ready)
+    return order
 
 
 def port_header(port) -> str:
     """gen/game_port.h: portClinitAll() (the emitted game classes' static initializers, in port.json
-    emit order) and portCapture() (the state fingerprint in the order kit/oracle/EngineOracle.java
+    emit order but after the classes their initializers read: clinit_order) and portCapture() (the state fingerprint in the order kit/oracle/EngineOracle.java
     hashes it: port.json oracle.classes, per class its statics with the canvas's fields after the
     canvas class's statics, then the game objects held in statics in the same class order)."""
     names = class_names(port)
@@ -145,7 +223,11 @@ def port_header(port) -> str:
              "// The JVM runs these lazily (first use); call them in an order where no initializer reads",
              "// a class that is not initialized yet (the usual case: none reads another's statics).",
              "inline void portClinitAll() {"]
-    lines += [f"    {names.get(c, c)}::clinit();" for c in port.emit]
+    emitted = [names.get(c, c) for c in port.emit]
+    sources = {n: (port.src / f"{n}.java").read_text(encoding="utf-8")
+               for n in emitted if (port.src / f"{n}.java").exists()}
+    lines += [f"    {c}::clinit();" for c in clinit_order(emitted, sources)]
+    clashing = clashing_fields(sources.values())
     # then the port's own classes (tools/port_java: PortConfig, PortMenu...), which read the game's
     port_classes = sorted(p.stem for p in (port.tools / "port_java").glob("*.java")
                           if p.stem not in port.emit and p.stem not in port.native_stubs)
@@ -184,7 +266,7 @@ def port_header(port) -> str:
             state = fields.get(name, name)
             break
         lines += ["", "// port.json oracle.state: the game's state field (EngineOracle's trace column 3).",
-                  f"inline jint portState() {{ return {f'PortCanvas::{cpp_member(state, [names.get(c, c) for c in port.emit])}' if state else '0'}; }}"]
+                  f"inline jint portState() {{ return {f'PortCanvas::{cpp_member(state, emitted, clashing)}' if state else '0'}; }}"]
     if o.get("classes"):
         canvas = names.get(o["canvas"], o["canvas"])
         lines += ["", "// The state fingerprint, in EngineOracle's order.",
