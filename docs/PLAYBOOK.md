@@ -182,7 +182,12 @@ Desktop features are `tools/port_patches.py` (asserting text patches on a copy o
   host can interpolate between ticks; they never change state. Register every scrolling ring buffer
   with `PortNative.tileBuffer(image, w, h)` (any number: Blood+'s parallax layers each have one) so
   shifted blits wrap; label actors with `layerActor(actor, screenX, screenY)` and return to
-  `layerWorld` after each. Gate the labels on the host's interpolation setting. `j2pk verify`'s replay gate checks
+  `layerWorld` after each. Gate the labels on the host's interpolation setting. A label keeps the
+  clip current when it is set as its layer's clip, and in-between frames draw that layer inside
+  it: set the full clip before `layerWorld` if the previous drawing left a small one (AC II's
+  backdrop blits; otherwise the tiles and actors vanish from the in-between frames while the
+  replay gate still passes). Check by eye: checker `--mid-shot T FILE` in one run, `--shot T FILE`
+  in another (in the same run the shot shows the in-between frame too). `j2pk verify`'s replay gate checks
   that interpolation reproduces every tick exactly.
 - In-game PC options: a port menu entry and state calling `PortNative.setting*` (an entry the game
   hides anyway can become it, as Blood+'s menu item 9; `options.optionsMenu`, never in the oracle).
