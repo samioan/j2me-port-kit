@@ -77,6 +77,53 @@ def class_names(port) -> dict:
     return names
 
 
+KEYWORDS = {"abstract", "assert", "boolean", "break", "byte", "case", "catch", "char", "class", "const",
+            "continue", "default", "do", "double", "else", "enum", "extends", "final", "finally", "float",
+            "for", "goto", "if", "implements", "import", "instanceof", "int", "interface", "long", "native",
+            "new", "package", "private", "protected", "public", "return", "short", "static", "strictfp",
+            "super", "switch", "synchronized", "this", "throw", "throws", "transient", "try", "void",
+            "volatile", "while", "true", "false", "null"}
+
+
+def field_order(port, javap) -> str:
+    """Each game class's fields in class-file order, by source name ("Class f1 f2 ..." lines): the order
+    EngineOracle fingerprints them in. J2Cpp's state capture follows it, whatever order the decompiler
+    declared them in (Sporeflower groups them differently from the class file)."""
+    origin = port.analysis / "classes"
+    if not origin.exists():
+        return ""
+    classes, fields = {}, {}
+    merged = port.analysis / "names.merged.map"
+    for line in (merged.read_text(encoding="utf-8").splitlines() if merged.exists() else []):
+        p = line.split()
+        if len(p) == 3 and p[0] == "class":
+            classes[p[1]] = p[2]
+        elif len(p) == 3 and p[0] == "field":
+            fields[p[1]] = p[2]
+    lines = []
+    for c in sorted(origin.rglob("*.class")):
+        name = c.relative_to(origin).with_suffix("").as_posix()
+        out = subprocess.run([str(javap), "-p", "-s", "-cp", str(origin), name.replace("/", ".")],
+                             capture_output=True, text=True, check=True).stdout.splitlines()
+        simple = name.rsplit("/", 1)[-1]
+        order, pending = [], None
+        for line in out:
+            m = re.match(r"^  (?:[\w$.\[\]<>, ]+ )?([\w$]+);$", line)
+            if m:
+                pending = m.group(1)
+                continue
+            m = re.match(r"^    descriptor: (\S+)$", line)
+            if m and pending:
+                f, d = pending, m.group(1)
+                new = fields.get(f"{simple}.{f}:{d}") or fields.get(f"{simple}.{f}") or (f + "_" if f in KEYWORDS else f)
+                order.append(new)
+                pending = None
+            elif not line.startswith("    "):
+                pending = None
+        lines.append(" ".join([classes.get(simple, simple), *order]))
+    return "\n".join(lines) + "\n"
+
+
 def cpp_member(name: str, class_names) -> str:
     """A field's C++ name, as J2Cpp's safe(): a trailing _ when it is a C++ reserved word (J2Cpp's
     CPP_RESERVED, read from its source) or an emitted class's name."""
@@ -204,7 +251,10 @@ def main(port, argv) -> int:
         emit = ",".join([*extra, EMIT])
         out.mkdir(parents=True, exist_ok=True)
         staging = tmp / "gen"
-        run([java, *EXPORTS, "-cp", tool, "J2Cpp", classpath, staging, emit, *sorted(work.glob("*.java"))])
+        order = tmp / "field_order.txt"
+        order.write_text(field_order(port, javatools.jdk_tool("javap")), encoding="utf-8")
+        run([java, *EXPORTS, f"-Dj2cpp.fieldOrder={order}", "-cp", tool, "J2Cpp", classpath, staging, emit,
+             *sorted(work.glob("*.java"))])
         (staging / "game_port.h").write_text(port_header(port), encoding="utf-8", newline="\n")
         changed, removed = sync_tree(staging, out)
         total = len(list(staging.iterdir()))

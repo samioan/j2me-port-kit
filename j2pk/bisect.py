@@ -162,6 +162,11 @@ def main(port, argv) -> int:
         write_script(script, sc.scenario(a.seed, a.ticks))
         runs = {"original": (orig, ""), "reference": (ref, names)}
         ref_props = reference_props(port, props)
+        # the reference source's fields in the class files' order (a decompiler may declare them otherwise)
+        from .translate import field_order
+        order = t / "field_order.txt"
+        order.write_text(field_order(port, javatools.jdk_tool("javap")), encoding="utf-8")
+        ref_props["oracle.fieldOrder"] = str(order)
 
         def jvm_args(label):
             classes, spec = runs[label]

@@ -14,7 +14,10 @@ New port:
    canvas's `getWidth()`/`getHeight()` use). Ask the user for title and id if unclear.
 2. Create the repo next to the kit:
 
-       python C:\Users\Admin\Desktop\Projects\j2me-port-kit\j2pk.py new ..\<repo> --jar <JAR> --id <id> --title "<Title>" --screen WxH --exe <id> --platform <microedition.platform> --owner samioan
+       python C:\Users\Admin\Desktop\Projects\j2me-port-kit\j2pk.py new ..\<repo> --jar <JAR> --id <id> --title "<Title>" --screen WxH --exe <id> --platform <microedition.platform> --owner samioan --decompiler sporeflower
+
+   Sporeflower is the preferred decompiler for new ports (PLAYBOOK section 1); drop the option
+   (Vineflower) only if Sporeflower cannot decompile a method.
 
 3. In the new repo: `python kit/j2pk.py bootstrap`, then `python kit/j2pk.py reference`, then follow
    `PORT_STATUS.md` and the playbook phase by phase (the repo's own `j2me-port` skill applies there).

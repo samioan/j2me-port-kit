@@ -30,6 +30,18 @@ DOWNLOADS = {"vineflower.jar": VINEFLOWER_URL,
              **{f"asm/{a}-9.7.1.jar": MAVEN_ASM.format(a=a) for a in ("asm", "asm-tree", "asm-analysis", "asm-commons")}}
 
 
+# Sporeflower (https://github.com/hourianto/sporeflower): a native decompiler, one archive per platform,
+# provisioned on first use by a port with "decompiler": "sporeflower" (sporeflower()).
+SPOREFLOWER_VERSION = "v2026.11.10.47.1"
+SPOREFLOWER_ARCHIVES = {  # (platform, machine) -> (asset, SHA-256)
+    ("win32", "x86_64"): ("sporeflower-windows-x86_64.zip", "1ac781b4928f1881a53c9520821149288b1ebbd7b403234fd828934078edc6b7"),
+    ("linux", "x86_64"): ("sporeflower-linux-x86_64.tar.gz", "ac7c19ef17520217f5c8805e7b0ce63a913acb7055d1a79a2deea42d04b51cd5"),
+    ("linux", "arm64"): ("sporeflower-linux-arm64.tar.gz", "55926b9175e12ad5f8ec4cd7f96f0921a6f0362bfcb95e9d64cd3f174fa25d15"),
+    ("darwin", "x86_64"): ("sporeflower-macos-x86_64.tar.gz", "45a4340f1a0edc11b7395a50b50bb1c24cd71943e08c1fe71bcd80e8fc074617"),
+    ("darwin", "arm64"): ("sporeflower-macos-arm64.tar.gz", "d895f7fd78b177046da317ae22945c67eae7e4f4e34e829fa87060741a4f7fab"),
+}
+
+
 def cache() -> Path:
     env = os.environ.get("J2PK_TOOLS")
     base = Path(env) if env else Path(os.environ.get("LOCALAPPDATA", Path.home())) / "j2pk" / "tools"
@@ -38,6 +50,47 @@ def cache() -> Path:
 
 def vineflower() -> Path:
     return cache() / "vineflower.jar"
+
+
+def sporeflower() -> Path:
+    """The pinned Sporeflower executable, downloaded and checked against its SHA-256 on first use."""
+    import platform
+    import tarfile
+    import zipfile
+    machine = {"amd64": "x86_64", "x86_64": "x86_64", "arm64": "arm64", "aarch64": "arm64"}.get(platform.machine().lower(), "")
+    plat = "win32" if sys.platform == "win32" else "darwin" if sys.platform == "darwin" else "linux"
+    if (plat, machine) not in SPOREFLOWER_ARCHIVES:
+        raise SystemExit(f"no Sporeflower build for {plat} {platform.machine()}; use \"decompiler\": \"vineflower\"")
+    asset, digest = SPOREFLOWER_ARCHIVES[(plat, machine)]
+    home = cache() / f"sporeflower-{SPOREFLOWER_VERSION}"
+    exe = home / ("sporeflower.exe" if plat == "win32" else "sporeflower")
+    if exe.is_file():
+        return exe
+    archive = cache() / asset
+    if not _valid(archive, digest):
+        url = f"https://github.com/hourianto/sporeflower/releases/download/{SPOREFLOWER_VERSION}/{asset}"
+        print(f"downloading Sporeflower {SPOREFLOWER_VERSION} ({asset})", flush=True)
+        with urllib.request.urlopen(url, timeout=300) as response:
+            data = response.read()
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise SystemExit(f"{asset} download checksum mismatch")
+        archive.parent.mkdir(parents=True, exist_ok=True)
+        archive.write_bytes(data)
+    home.mkdir(parents=True, exist_ok=True)
+    if asset.endswith(".zip"):
+        with zipfile.ZipFile(archive) as z:
+            z.extractall(home)
+    else:
+        with tarfile.open(archive) as t:
+            t.extractall(home, filter="data")
+    found = next((p for p in home.rglob(exe.name) if p.is_file()), None)
+    if found is None:
+        raise SystemExit(f"{asset} has no {exe.name}")
+    if found != exe:
+        shutil.move(str(found), exe)
+    if plat != "win32":
+        exe.chmod(0o755)
+    return exe
 
 
 def asm() -> list[Path]:

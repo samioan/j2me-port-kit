@@ -25,6 +25,7 @@ DEFAULTS = {
     "emit": [],                         # classes J2Cpp translates (port_java classes are added)
     "native_stubs": ["PortNative"],     # port_java classes implemented in C++, never translated
     "extracted_marker": None,           # a file that shows the JAR is extracted (default: any .class)
+    "decompiler": "vineflower",         # "vineflower" or "sporeflower" (j2pk reference; docs/PLAYBOOK.md section 1)
     "vineflower_opts": [],              # extra Vineflower options for the renamed decompile
     "vineflower_heap": "auto",          # -Xmx for Vineflower ("auto": 70% of RAM; huge split methods need GBs)
     "typecode_class_prefix": "",        # "L" when class names collide with primitive codes (i, b, c...)
@@ -131,6 +132,8 @@ def load(root: Path | None = None) -> Port:
     bad = set(data.get("oracle", {})) - ORACLE_KEYS
     if bad:
         raise SystemExit(f"port.json: unknown oracle key(s) {sorted(bad)}")
+    if data.get("decompiler", "vineflower") not in ("vineflower", "sporeflower"):
+        raise SystemExit(f"port.json: decompiler is \"vineflower\" or \"sporeflower\", not {data['decompiler']!r}")
     return Port(root=root, data=data)
 
 

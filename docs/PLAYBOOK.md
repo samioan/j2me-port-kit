@@ -44,6 +44,31 @@ Exit: `j2pk config` shows the port.
 `names.map` (`kit/java/ChRenamer.java` on the class files' symbol tables), applies
 `tools/fixes.py`, and compile-checks `<id>/src` against the MIDP stubs.
 
+**Decompiler.** `port.json` `"decompiler"`: `"vineflower"` (the default; every port made before
+the choice) or `"sporeflower"` (`j2pk new --decompiler sporeflower`). Sporeflower
+([hourianto/sporeflower](https://github.com/hourianto/sporeflower), a native binary pinned with
+its SHA-256 in `j2pk/javatools.py`, downloaded on first use) was written for J2ME bytecode: on the
+three Assassin's Creed JARs its source compiled with 0 errors and no `tools/fixes.py`, and the
+native oracle was identical (AC I 16,302 ticks, AC III 14,810), where Vineflower needed
+`split_locals`, narrowing fixes and per-game repairs. Prefer it for a new port; keep Vineflower
+for the existing ones (their fixes and patches match its text) and as the fallback when
+Sporeflower fails a method. With Sporeflower:
+- the class files are renamed first (`kit/java/RenameClasses.java`, the same keys and names as
+  ChRenamer), so the source carries the kit's names and `names.merged.map` stays the truth for
+  narrowing, bisect, translate and the oracle. Members Sporeflower would rename itself (a field
+  named like its own class) get the kit's name-and-type-code names first (`clash_names`); one it
+  still renames stops `reference` with the names to put in `names.map`.
+- no `split_locals` pass (Sporeflower types reused slots itself); a method it cannot decompile
+  (its `--json` report) fails `reference`.
+- interface constants a `<clinit>` computes come as `$Init.valueN()` helpers; `reference` inlines
+  them (J2Cpp does not translate nested classes).
+- it may copy a shared exit block into two branches: `j2pk narrowing` then reports a call the
+  original makes once more often ("rebuilt-only"). Accept it after the oracle agrees.
+- it declares fields in its own order: `translate` and `bisect` fingerprint them in the class
+  files' order (`field_order`), so the oracle compares like with like.
+- port patches and fixes are written against its text, not Vineflower's (indentation, `vN` and
+  `pN` names, hex constants).
+
 Automatic on every run (no per-game entry; each is the same program by construction):
 
 - `port.json` `"split_locals": true` (the template default; off for ports made before it): before

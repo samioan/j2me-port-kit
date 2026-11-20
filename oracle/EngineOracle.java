@@ -7,6 +7,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -130,12 +133,36 @@ public final class EngineOracle {
         if (lines != null) lines.println(prefix + f.getName() + "=" + Long.toUnsignedString(x) + elements(f.get(owner)));
     }
 
+    // oracle.fieldOrder: "Class f1 f2 ..." lines, each class's fields in the ORIGINAL class file's order
+    // (j2pk bisect, for recompiled reference source whose decompiler declared them in another order)
+    static final Map<String, List<String>> FIELD_ORDER = new HashMap<>();
+    static {
+        String path = System.getProperty("oracle.fieldOrder", "");
+        if (!path.isEmpty()) {
+            try {
+                for (String line : java.nio.file.Files.readAllLines(java.nio.file.Paths.get(path))) {
+                    String[] p = line.trim().split("\\s+");
+                    if (p.length > 0 && !p[0].isEmpty()) FIELD_ORDER.put(p[0], Arrays.asList(p).subList(1, p.length));
+                }
+            } catch (java.io.IOException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+    }
+
     static List<Field> fields(Class<?> c, boolean statics) {
         List<Field> out = new ArrayList<>();
         for (Field f : c.getDeclaredFields()) {
             if (Modifier.isStatic(f.getModifiers()) != statics) continue;
             f.setAccessible(true);
             out.add(f);
+        }
+        List<String> order = FIELD_ORDER.get(c.getName());
+        if (order != null) {
+            out.sort(Comparator.comparingInt(f -> {
+                int i = order.indexOf(f.getName());
+                return i < 0 ? Integer.MAX_VALUE : i;
+            }));
         }
         return out;
     }

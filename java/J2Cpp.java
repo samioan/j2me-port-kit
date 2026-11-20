@@ -45,6 +45,36 @@ public final class J2Cpp {
         "int8_t", "int16_t", "int32_t", "int64_t", "main", "environ", "cdecl", "pascal", "huge"));
 
     final Set<String> emit = new LinkedHashSet<>();
+    // Class -> its fields in class-file order (-Dj2cpp.fieldOrder, j2pk translate): the order of the
+    // state capture, the order EngineOracle fingerprints them in, whatever order the source declares.
+    static final Map<String, List<String>> FIELD_ORDER = new HashMap<>();
+    static {
+        String path = System.getProperty("j2cpp.fieldOrder");
+        if (path != null) {
+            try {
+                for (String line : Files.readAllLines(Paths.get(path), StandardCharsets.UTF_8)) {
+                    String[] p = line.trim().split("\\s+");
+                    if (p.length > 0 && !p[0].isEmpty()) FIELD_ORDER.put(p[0], Arrays.asList(p).subList(1, p.length));
+                }
+            } catch (java.io.IOException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+    }
+
+    /** The class's field declarations in class-file order (source order when the order is not known). */
+    static List<JCVariableDecl> fieldsInOrder(JCClassDecl c) {
+        List<JCVariableDecl> out = new ArrayList<>();
+        for (JCTree d : c.defs) if (d instanceof JCVariableDecl) out.add((JCVariableDecl) d);
+        List<String> order = FIELD_ORDER.get(c.name.toString());
+        if (order != null) {
+            out.sort(Comparator.comparingInt(v -> {
+                int i = order.indexOf(v.name.toString());
+                return i < 0 ? Integer.MAX_VALUE : i;
+            }));
+        }
+        return out;
+    }
     final Map<MethodSymbol, String> methodNames = new HashMap<>();
     final StringBuilder out = new StringBuilder();
     int indent = 0;
@@ -382,9 +412,9 @@ public final class J2Cpp {
         // Field-by-field state capture in class-file order, for the original-bytecode equivalence check.
         line("void " + c.name + "::portDumpStatics(StateSink& sink) {");
         indent++;
-        for (JCTree d : c.defs)
-            if (d instanceof JCVariableDecl && ((JCVariableDecl) d).sym.isStatic())
-                line("sink.put(\"" + ((JCVariableDecl) d).name + "\", " + c.name + "::" + safe(((JCVariableDecl) d).name.toString()) + ");");
+        for (JCVariableDecl d : fieldsInOrder(c))
+            if (d.sym.isStatic())
+                line("sink.put(\"" + d.name + "\", " + c.name + "::" + safe(d.name.toString()) + ");");
         indent--;
         line("}");
         line("");
@@ -393,9 +423,9 @@ public final class J2Cpp {
         // inherited fields first, as the oracle walks the class chain from the top
         Type sup = c.sym.getSuperclass();
         if (sup != null && generated(sup.tsym)) line(className(sup.tsym) + "::portDumpFields(sink);");
-        for (JCTree d : c.defs)
-            if (d instanceof JCVariableDecl && !((JCVariableDecl) d).sym.isStatic())
-                line("sink.put(\"" + ((JCVariableDecl) d).name + "\", this->" + safe(((JCVariableDecl) d).name.toString()) + ");");
+        for (JCVariableDecl d : fieldsInOrder(c))
+            if (!d.sym.isStatic())
+                line("sink.put(\"" + d.name + "\", this->" + safe(d.name.toString()) + ");");
         indent--;
         line("}");
         line("");
@@ -403,9 +433,8 @@ public final class J2Cpp {
         // their fields, in field order. The oracle walks the same fields by reflection.
         line("void " + c.name + "::portDumpObjects(StateSink& sink) {");
         indent++;
-        for (JCTree d : c.defs) {
-            if (!(d instanceof JCVariableDecl) || !((JCVariableDecl) d).sym.isStatic()) continue;
-            JCVariableDecl v = (JCVariableDecl) d;
+        for (JCVariableDecl v : fieldsInOrder(c)) {
+            if (!v.sym.isStatic()) continue;
             Type t = v.sym.type;
             String f = c.name + "::" + safe(v.name.toString());
             String label = c.name + "." + v.name;

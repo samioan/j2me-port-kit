@@ -3,8 +3,10 @@
     j2pk reference              extract (if needed), decompile, rename, fix, compile-check
     j2pk reference --jar PATH   use this JAR (copied to roms/)
 
-Writes <id>/extracted (JAR contents, ignored), <id>/decompiled (raw Vineflower output) and
+Writes <id>/extracted (JAR contents, ignored), <id>/decompiled (raw decompiler output) and
 <id>/src (renamed reference Java: <id>/docs/names.map + the automatic renames + tools/fixes.py).
+The decompiler is port.json's "decompiler": Vineflower (renaming through kit/java/ChRenamer.java)
+or Sporeflower (the class files renamed first by kit/java/RenameClasses.java); PLAYBOOK section 1.
 
 tools/fixes.py of the game holds the decompiler-artifact fixes, each with its bytecode evidence:
   PATCHES    [(file, old, new)]                  exact text, must match once
@@ -29,6 +31,138 @@ from .config import KIT, game_module
 
 RENAMER_SRC = KIT / "java" / "ChRenamer.java"
 PREPARE_SRC = KIT / "java" / "PrepareClasses.java"
+RENAME_CLASSES_SRC = KIT / "java" / "RenameClasses.java"
+
+
+def sporeflower_decompile(port, classes: Path, out: Path, report: Path, own_renames_fatal: bool = False,
+                          mapping: bool = True) -> list:
+    """Sporeflower over a class directory into out (cleared). Fails on methods it could not decompile
+    (its --json report). Returns the names it changed itself (its Tiny map: (kind, Class.name[:desc],
+    new)); with own_renames_fatal those fail instead: the kit's names (names.merged.map) must be the
+    source's, or the oracle and bisect look up the wrong ones."""
+    exe = javatools.sporeflower()
+    cmd = [str(exe), "decompile", str(classes), "-o", str(out), "--json", str(report), "-q"]
+    for stub in javatools.stubs(port.stubs):
+        cmd += ["-c", str(stub)]
+    if not mapping:
+        cmd.append("--no-mapping")
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.exit(f"Sporeflower failed (exit {r.returncode}):\n{(r.stdout + r.stderr)[-3000:]}")
+    import json
+    data = json.loads(report.read_text(encoding="utf-8"))
+    failed = sporeflower_failures(data)
+    if failed:
+        for f in failed[:40]:
+            print(f"  not decompiled: {f}")
+        sys.exit(f"Sporeflower could not decompile {len(failed)} method(s) (report: {report.name}); "
+                 "try \"decompiler\": \"vineflower\"")
+    tiny = out / "mapping.tiny"
+    renames = tiny_renames(tiny.read_text(encoding="utf-8")) if tiny.exists() else []
+    if own_renames_fatal and renames:
+        for kind, orig, src in renames[:40]:
+            print(f"  renamed by Sporeflower: {kind} {orig} -> {src}")
+        sys.exit(f"Sporeflower renamed {len(renames)} name(s) itself (a clash): give each a unique name in "
+                 f"{port.id}/docs/names.map (class/field/method lines) so the source keeps the kit's names")
+    for extra in (tiny, out / ".sporeflower-compile.json"):
+        extra.unlink(missing_ok=True)
+    return renames
+
+
+def clash_names(renames: list, merged_text: str, class_prefix: str) -> list[str]:
+    """Map lines for the members Sporeflower renamed (tiny_renames of the renamed classes): the
+    member's name plus its type code, keyed by the ORIGINAL class name and descriptor. A member the
+    map already renamed, or a class, has to be named by hand (names.map)."""
+    classes_back = {}
+    renamed_members = set()
+    for line in merged_text.splitlines():
+        p = line.split()
+        if len(p) >= 3 and p[0] == "class":
+            classes_back[p[2]] = p[1]
+        elif len(p) >= 3 and p[0] in ("field", "method"):
+            cls = p[1].split(".", 1)[0]
+            renamed_members.add((p[0], cls, p[2]))
+
+    def back_desc(desc):
+        return re.sub(r"L([\w$/]+);", lambda m: "L" + "/".join(m[1].split("/")[:-1] + [classes_back.get(m[1].split("/")[-1], m[1].split("/")[-1])]) + ";", desc)
+
+    lines = []
+    for kind, key, new in renames:
+        if kind == "class":
+            sys.exit(f"Sporeflower renamed class {key} -> {new}: name it in names.map")
+        cls, rest = key.split(".", 1)
+        simple = cls.rsplit("/", 1)[-1]
+        orig_cls = classes_back.get(simple, simple)
+        if kind == "field":
+            name, desc = rest.split(":", 1)
+            if (kind, orig_cls, name) in renamed_members:
+                sys.exit(f"Sporeflower renamed field {key} (named by names.map) -> {new}: choose another name")
+            odesc = back_desc(desc)
+            lines.append(f"field {orig_cls}.{name}:{odesc} {name}_{type_code(odesc, class_prefix)}")
+        else:
+            name, desc = rest[:rest.index("(")], rest[rest.index("("):]
+            if (kind, orig_cls, name) in renamed_members:
+                sys.exit(f"Sporeflower renamed method {key} (named by names.map) -> {new}: choose another name")
+            odesc = back_desc(desc)
+            lines.append(f"method {orig_cls}.{name}{odesc} {name}_{type_code(odesc[odesc.index(')') + 1:], class_prefix)}")
+    return lines
+
+
+_INIT_CLASS = re.compile(r"\n([ \t]*)(?:private |static |final )*class \$Init \{\n(.*?)\n\1\}\n", re.S)
+# a plain `return EXPR;`, after unused reads of other constants into locals (`int v0 = j.j_;`: what
+# the bytecode loads and drops, no effect)
+_INIT_METHOD = re.compile(r"(?:private )?static [\w$\[\]]+ (value\d+)\(\) \{\s*(?:[\w$\[\]]+ v\d+ = [\w$.]+;\s*)*"
+                          r"return ([^;{}]*);\s*\}")
+
+
+def inline_init_helpers(texts: dict) -> int:
+    """Sporeflower writes an interface constant its <clinit> computes (no ConstantValue attribute)
+    as `int K = $Init.value0();` with a nested `$Init` class whose valueN() returns the value. J2Cpp
+    does not translate nested classes: each use becomes the returned expression and the class goes.
+    Only when every helper is a plain `return EXPR;`. Returns the number of uses inlined."""
+    total = 0
+    for name, text in texts.items():
+        m = _INIT_CLASS.search(text)
+        if not m:
+            continue
+        body = m.group(2)
+        values = dict(_INIT_METHOD.findall(body))
+        if not values or _INIT_METHOD.sub("", body).strip():
+            continue  # something other than plain returns: leave it for a fix
+        text = text[:m.start()] + "\n" + text[m.end():]
+        for helper, expr in values.items():
+            text, n = re.subn(rf"\$Init\.{helper}\(\)", expr.strip(), text)
+            total += n
+        texts[name] = text
+    return total
+
+
+def sporeflower_failures(data: dict) -> list[str]:
+    """What the --json report counts as not decompiled (failed classes and methods, and methods it
+    could only emit as a fallback), with its diagnostics, as readable lines; empty when all is well."""
+    import json
+    counts = {k: int(data.get(k, 0)) for k in ("failed_classes", "failed_methods", "fallback_methods")}
+    if not any(counts.values()):
+        return []
+    lines = [", ".join(f"{k} {v}" for k, v in counts.items())]
+    for d in data.get("diagnostics", []):
+        lines.append(d.get("message", json.dumps(d)[:200]) if isinstance(d, dict) else str(d)[:200])
+    return lines
+
+
+def tiny_renames(text: str) -> list:
+    """(kind, original, source) for every name the Tiny v2 map changes (class, field and method lines)."""
+    out, cls = [], None
+    for line in text.splitlines():
+        t = line.split("\t")
+        if t[0] == "c" and len(t) >= 3:
+            cls = t[1]
+            if t[1] != t[2]:
+                out.append(("class", t[1], t[2]))
+        elif len(t) >= 5 and t[0] == "" and t[1] in ("f", "m"):
+            if t[3] != t[4]:
+                out.append(("field" if t[1] == "f" else "method", f"{cls}.{t[3]}{':' + t[2] if t[1] == 'f' else t[2]}", t[4]))
+    return out
 
 
 def method_patch(text: str, fname: str, method: str, old: str, new: str) -> str:
@@ -376,6 +510,8 @@ def add_throws(src: Path, javac_output: str) -> int:
 
 
 def apply_fixes(port, texts: dict) -> None:
+    if n := inline_init_helpers(texts):
+        print(f"inlined {n} interface constant helper(s) ($Init)", flush=True)
     if n := resugar_constructors(texts):
         print(f"resugared {n} constructor(s) split around other statements", flush=True)
     if n := split_dead_arrays(texts):
@@ -420,7 +556,7 @@ def main(port, argv) -> int:
 
     java = Path(javatools.find_java())
     javac, javap = javatools.jdk_tool("javac"), javatools.jdk_tool("javap")
-    vf = javatools.vineflower()
+    vf = javatools.vineflower() if port.decompiler == "vineflower" else None
     sep = ";" if sys.platform == "win32" else ":"
     names = port.docs / "names.map"
     with tempfile.TemporaryDirectory(prefix=f"{port.id}_ref_") as tmp:
@@ -436,13 +572,15 @@ def main(port, argv) -> int:
             run([javac, "-nowarn", "-d", tool, "-cp", cp, PREPARE_SRC])
             port.logs.mkdir(parents=True, exist_ok=True)
         unsplit = set()  # methods whose split made Vineflower fail (a huge method's SSA blows up): kept as is
+        sporeflower = port.decompiler == "sporeflower"
         while True:
             shutil.rmtree(classes)
             shutil.copytree(port.extracted, classes, ignore=shutil.ignore_patterns("*.png", "*.bin"))
             for f in [p for p in classes.rglob("*") if p.is_file() and p.suffix != ".class"]:
                 f.unlink()
-            if port.split_locals or moves:
-                opts = ["--split"] if port.split_locals else []
+            if (port.split_locals and not sporeflower) or moves:
+                # Sporeflower types reused local slots itself: no split
+                opts = ["--split"] if port.split_locals and not sporeflower else []
                 if moves:
                     (tmp / "moves.txt").write_text("".join(f"{a} {b}\n" for a, b in sorted(moves.items())), encoding="utf-8")
                     opts += ["--map", tmp / "moves.txt"]
@@ -452,6 +590,9 @@ def main(port, argv) -> int:
                 run([java, "-cp", f"{cp}{sep}{tool}", "PrepareClasses", classes, classes, port.logs / "prepare-classes.txt", *opts])
             shutil.rmtree(raw)
             raw.mkdir()
+            if sporeflower:
+                sporeflower_decompile(port, classes, raw, tmp / "raw.json", mapping=False)
+                break
             run([java, heap, "-jar", vf, "-log=WARN", classes, raw])
             failing = {f"{p.relative_to(raw).with_suffix('').as_posix()}.{name}({','.join(params)})"
                        for p in raw.rglob("*.java") for name, params in undecompiled(p.read_text(encoding="utf-8"), p.stem)}
@@ -464,7 +605,6 @@ def main(port, argv) -> int:
         prepared = port.analysis / "classes"
         shutil.rmtree(prepared, ignore_errors=True)
         shutil.copytree(classes, prepared)
-        run([javac, "-d", tool, "-cp", vf, RENAMER_SRC])
         merged = tmp / "names.map"
         auto = auto_names(classes, javap, port.typecode_class_prefix)
         merged.write_text(names.read_text(encoding="utf-8") + "\n# automatic (build_reference.auto_names)\n" + "\n".join(auto) + "\n", encoding="utf-8")
@@ -472,15 +612,33 @@ def main(port, argv) -> int:
             print(f"renamed {len(auto)} same-named members by type", flush=True)
         port.analysis.mkdir(exist_ok=True)
         (port.analysis / "names.merged.map").write_text(merged.read_text(encoding="utf-8"), encoding="utf-8")
-        run([java, heap, f"-Dch.map={merged}", "-cp", f"{vf}{sep}{tool}",
-             "org.jetbrains.java.decompiler.main.decompiler.ConsoleDecompiler",
-             "-log=WARN", "-ren=1", "-urc=ChRenamer", *port.vineflower_opts, classes, renamed])
+        if sporeflower:
+            # the same names Vineflower's ChRenamer gives, applied to the class files first
+            run([javac, "-nowarn", "-d", tool, "-cp", cp, RENAME_CLASSES_SRC])
+            renamed_classes = tmp / "renamed_classes"
+            for attempt in range(2):
+                shutil.rmtree(renamed_classes, ignore_errors=True)
+                run([java, "-cp", f"{cp}{sep}{tool}", "RenameClasses", merged, classes, renamed_classes])
+                extra = sporeflower_decompile(port, renamed_classes, renamed, tmp / "renamed.json", own_renames_fatal=attempt > 0)
+                if not extra:
+                    break
+                # Sporeflower renamed clashing names itself (a field named like its class): the kit names
+                # them instead (name and type code, as auto_names), so names.merged.map stays the truth
+                lines = clash_names(extra, merged.read_text(encoding="utf-8"), port.typecode_class_prefix)
+                print(f"renamed {len(lines)} member(s) Sporeflower finds clashing: " + ", ".join(l.split()[1] for l in lines), flush=True)
+                merged.write_text(merged.read_text(encoding="utf-8") + "# clashes for Sporeflower\n" + "\n".join(lines) + "\n", encoding="utf-8")
+                (port.analysis / "names.merged.map").write_text(merged.read_text(encoding="utf-8"), encoding="utf-8")
+        else:
+            run([javac, "-d", tool, "-cp", vf, RENAMER_SRC])
+            run([java, heap, f"-Dch.map={merged}", "-cp", f"{vf}{sep}{tool}",
+                 "org.jetbrains.java.decompiler.main.decompiler.ConsoleDecompiler",
+                 "-log=WARN", "-ren=1", "-urc=ChRenamer", *port.vineflower_opts, classes, renamed])
         for sub, source in (("decompiled", raw), ("src", renamed)):
             out = port.game / sub
             out.mkdir(exist_ok=True)
             texts = {source_key(port, p.relative_to(source)): p.read_text(encoding="utf-8") for p in sorted(source.rglob("*.java"))}
             if not texts:
-                sys.exit("Vineflower produced no sources")
+                sys.exit(f"{port.decompiler} produced no sources")
             failed = [f"{n}: {m[0]} ({m[1]})" for n, t in texts.items()
                       for m in re.findall(r"^   ([^\n]*\(.*\)) (?:throws [^{\n]*)?\{\n\s*// \$VF: Couldn't be decompiled\n[^\n]*\n\s*// ([^\n]*)", t, re.M)]
             if failed:

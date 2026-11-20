@@ -237,6 +237,8 @@ def main(_port, argv) -> int:
                     "(getAppProperty; the JAD's win, as on a phone)")
     ap.add_argument("--prop", action="append", default=[], metavar="KEY=VALUE",
                     help="an app property the JAD would give (e.g. a vendor's Glu-Wap-Type=0); repeatable")
+    ap.add_argument("--decompiler", choices=("vineflower", "sporeflower"), default="vineflower",
+                    help="j2pk reference's decompiler (docs/PLAYBOOK.md section 1)")
     ap.add_argument("--no-git", action="store_true")
     a = ap.parse_args(argv)
 
@@ -309,6 +311,11 @@ def main(_port, argv) -> int:
     for rel, data in files.items():
         write_file(root / rel, data)
     write_record(root, values, files)
+    if a.decompiler != "vineflower":  # the template leaves the default out (j2pk sync stays quiet for older ports)
+        pj = root / "port.json"
+        text = pj.read_text(encoding="utf-8")
+        pj.write_text(text.replace('  "split_locals": true,\n', f'  "decompiler": "{a.decompiler}",\n  "split_locals": true,\n', 1),
+                      encoding="utf-8", newline="\n")
     (root / "roms").mkdir(exist_ok=True)
     shutil.copyfile(a.jar, root / "roms" / a.jar.name)
     placeholder_art(root / a.id / "port", a.title, f"{short.lower()}.ico")
