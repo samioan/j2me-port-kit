@@ -9,6 +9,9 @@
 // `static boolean inputBuffer` and `static void inputTick()` patched in where the game latches its
 // keys (kit/docs/PLAYBOOK.md, controls). engine_glue.cpp then passes Options.inputBuffer on.
 #define GAME_INPUT_BUFFER 0
+// Touch: 1 for a game with pointerPressed/Dragged/Released (port.json oracle.pointer); the checker
+// then plays the scripts' P/D/R events and the hosts deliver touches (engine_glue.cpp's pointer*).
+#define GAME_POINTER 0
 
 namespace gameapi {
 // The original handset's screen; the port widens it.

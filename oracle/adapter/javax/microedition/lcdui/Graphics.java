@@ -10,6 +10,7 @@ public class Graphics {
     public void setColor(int r, int g, int b) { setColor(((r & 255) << 16) | ((g & 255) << 8) | (b & 255)); }
     public void setGrayScale(int v) { setColor(v, v, v); }
     public int getColor() { return color; }
+    public int getDisplayColor(int rgb) { return rgb & 0xffffff; } // a 24-bit display, as the native runtime
     public int getRedComponent() { return (color >> 16) & 255; }
     public int getGreenComponent() { return (color >> 8) & 255; }
     public int getBlueComponent() { return color & 255; }

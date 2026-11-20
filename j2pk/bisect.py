@@ -1,4 +1,4 @@
-"""j2pk bisect SEED [--ticks N] [--tick T] [--no-trace]: where do the runs part ways, and whose bug is it?
+"""j2pk bisect SEED [--ticks N] [--tick T] [--watch C.f] [--no-trace]: where do the runs part ways, and whose bug is it?
 
 1. Runs the oracle on the original class files and on the recompiled reference source (<id>/src,
    renamed classes) with the same scenario, and compares both with the native trace of the last
@@ -8,11 +8,14 @@
      the glue or the kit runtime); `j2pk oracle` shows the differing fields.
 2. For a decompile bug, traces every method entry of the game's classes during the first differing
    tick in both runs (JDI, kit/oracle/TickTrace.java) and prints the first call that differs, with
-   context, in original names. --tick T traces that tick instead of searching.
+   context, in original names. --tick T traces that tick instead of searching. --watch C.f (repeatable)
+   adds every write to field C.f in that tick, with the value and the writing method + bytecode index,
+   in call order: the first differing write names the method to read (j2pk method C.m --bytecode).
 Traces: <id>/analysis/bisect-{original,reference}-SEED.txt. (Replaces dev/ref_oracle.py and
 dev/trace_cmp.py.)
 """
 import argparse
+import re
 import subprocess
 import sys
 import tempfile
@@ -28,6 +31,31 @@ def first_diff(a, b):
     if i is None and len(a) != len(b):
         i = min(len(a), len(b))
     return i
+
+
+def field_renames(port) -> dict:
+    """original "Class.field" -> renamed field name (names.merged.map field lines)."""
+    path = port.analysis / "names.merged.map"
+    out = {}
+    for line in (path.read_text(encoding="utf-8").splitlines() if path.exists() else []):
+        p = line.split()
+        if len(p) == 3 and p[0] == "field":
+            out[p[1].split(":")[0]] = p[2]
+    return out
+
+
+def reference_props(port, props: dict) -> dict:
+    """The oracle properties for the recompiled reference source: oracle.state and oracle.ignore name
+    fields, which the reference source may have renamed (EngineOracle looks them up by name)."""
+    fields = field_renames(port)
+    canvas = port.oracle.get("canvas", "")
+    out = dict(props)
+    if "oracle.state" in out:
+        out["oracle.state"] = "|".join(fields.get(f"{canvas}.{n}", n) for n in out["oracle.state"].split("|"))
+    if out.get("oracle.ignore"):
+        out["oracle.ignore"] = ",".join(e.split(".", 1)[0] + "." + fields.get(e, e.split(".", 1)[1])
+                                        for e in out["oracle.ignore"].split(","))
+    return out
 
 
 def name_maps(port):
@@ -63,7 +91,7 @@ def native_calls(port, java, javac, tt, t, jvm_args, oracle_args, script, seed, 
         print(f"reference: no calls traced (TickTrace exit {r.returncode}): {r.stderr.strip()[-300:]}")
         return 2
     subprocess.run([str(port.checker), "--data", str(port.extracted), "--ticks", str(tick + 1), "--seed", str(seed),
-                    "--script", str(script), "--calls", str(tick), str(nat_out), "--quiet"], check=True)
+                    "--script", str(script), "--calls", str(tick), str(nat_out), "--quiet", *oracle.checker_pointer(port)], check=True)
     keep = lambda lines: [l[len(pkg):] if l.startswith(pkg) else l for l in lines  # noqa: E731
                           if l and ".<init>(" not in l and ".<clinit>(" not in l]
     x = keep(ref_out.read_text().splitlines())
@@ -92,6 +120,8 @@ def main(port, argv) -> int:
     ap.add_argument("--ticks", type=int, default=getattr(sc, "DEFAULT_TICKS", 2500))
     ap.add_argument("--tick", type=int, help="trace this tick (skips the search)")
     ap.add_argument("--no-trace", action="store_true", help="classify only")
+    ap.add_argument("--watch", action="append", default=[], metavar="CLASS.FIELD",
+                    help="also list every write to this field (original names) in the traced tick; repeatable")
     a = ap.parse_args(argv)
 
     java = Path(javatools.find_java())
@@ -131,11 +161,13 @@ def main(port, argv) -> int:
         script = t / "script.txt"
         write_script(script, sc.scenario(a.seed, a.ticks))
         runs = {"original": (orig, ""), "reference": (ref, names)}
+        ref_props = reference_props(port, props)
 
         def jvm_args(label):
             classes, spec = runs[label]
             boot = sep.join([str(adapter), str(tool), str(classes)])
-            return ["-Djava.awt.headless=true", *[f"-D{k}={v}" for k, v in props.items()], f"-Doracle.names={spec}",
+            run_props = ref_props if label == "reference" else props
+            return ["-Djava.awt.headless=true", *[f"-D{k}={v}" for k, v in run_props.items()], f"-Doracle.names={spec}",
                     f"-Xbootclasspath/a:{boot}", f"--patch-module=java.base={data}"]
 
         def oracle_args(label, trace):
@@ -174,14 +206,40 @@ def main(port, argv) -> int:
         if a.no_trace:
             return 1
         subprocess.run([str(javac), "-nowarn", "-d", str(tt), str(KIT / "oracle" / "TickTrace.java")], check=True)
+        fields = field_renames(port)
+        fields_back = {f"{cmap.get(k.split('.')[0], k.split('.')[0])}.{v}": k for k, v in fields.items()}
+
+        def watched(label):
+            """--watch entries (original Class.field) as that run's class and field names."""
+            if label == "original":
+                return [pkg + w for w in a.watch]
+            out = []
+            for w in a.watch:
+                c, f = w.split(".", 1)
+                out.append(f"{pkg}{cmap.get(c, c)}.{fields.get(w, f)}")
+            return out
+
+        def rename_back(line):
+            """A reference run's watch line in original names (field and writer class; writer methods
+            keep the source's names)."""
+            head, _, at = line[2:].partition(" @ ")
+            field, _, value = head.partition(" ")
+            field = field[len(pkg):] if field.startswith(pkg) else field
+            field = fields_back.get(field, rmap.get(field.split(".")[0], field.split(".")[0]) + "." + field.split(".", 1)[1])
+            wc, _, wrest = (at[len(pkg):] if at.startswith(pkg) else at).partition(".")
+            return f"= {field} {value} @ {rmap.get(wc, wc)}.{wrest}"
+
         calls = {}
         for label in runs:
             out = t / f"{label}.trace"
-            cls = list(cmap.values()) if label == "reference" else list(cmap.keys())
+            # every game class (the source's names; the original's are the renames reversed)
+            src_classes = sorted({q.stem for q in port.src.rglob("*.java")})
+            cls = src_classes if label == "reference" else [rmap.get(c, c) for c in src_classes]
             filters = ",".join(pkg + c for c in cls)
             # TickTrace passes the JVM options as one space-separated string
             opts = [x.replace(" ", "_") for x in jvm_args(label)]
-            r = subprocess.run([str(java), "-cp", str(tt), "TickTrace", str(tick), str(out), filters, "--", *opts,
+            watch = [f"-Dwatch.fields={','.join(watched(label))}"] if a.watch else []
+            r = subprocess.run([str(java), *watch, "-cp", str(tt), "TickTrace", str(tick), str(out), filters, "--", *opts,
                                 *oracle_args(label, t / f"{label}.txt")], capture_output=True, text=True, timeout=1800)
             lines = out.read_text().splitlines() if out.exists() else []
             if not lines:
@@ -189,6 +247,9 @@ def main(port, argv) -> int:
                 return 2
             norm = []
             for line in lines:
+                if line.startswith("= "):  # a watched field write: field, value, writer (names as traced)
+                    norm.append(line if label == "original" else rename_back(line))
+                    continue
                 c, rest = line[len(pkg):].split(".", 1) if line.startswith(pkg) else line.split(".", 1)
                 name, desc = rest[:rest.index("(")], rest[rest.index("("):]
                 if label == "reference":
@@ -198,10 +259,12 @@ def main(port, argv) -> int:
                 norm.append(f"{c}.{name}{desc}")
             calls[label] = norm
         x, y = calls["original"], calls["reference"]
-        i = first_diff(x, y)
+        # a write's bytecode index differs between the JAR and the recompiled class: not compared
+        i = first_diff([re.sub(r" \+\d+$", "", v) for v in x], [re.sub(r" \+\d+$", "", v) for v in y])
         print(f"tick {tick}: {len(x)} calls in the original, {len(y)} in the reference source (original names)")
         if i is None:
-            print("identical call sequences: the difference is inside a method (j2pk method Class.name --bytecode)")
+            print("identical call sequences: the difference is inside a method (j2pk method Class.name --bytecode;"
+                  " --watch Class.field lists a field's writes)")
             return 1
         print(f"first different call: #{i}")
         for k in range(max(0, i - 8), min(max(len(x), len(y)), i + 4)):

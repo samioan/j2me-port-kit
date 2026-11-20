@@ -86,6 +86,17 @@ void keyPressed(int key) {
 void keyReleased(int key) {
     if (PortCanvas* c = g_started ? canvas() : nullptr) sched::deliver("keyReleased", [&] { c->keyReleased(key); });
 }
+#if GAME_POINTER
+void pointerPressed(int x, int y) {
+    if (PortCanvas* c = g_started ? canvas() : nullptr) sched::deliver("pointerPressed", [&] { c->pointerPressed(x, y); });
+}
+void pointerDragged(int x, int y) {
+    if (PortCanvas* c = g_started ? canvas() : nullptr) sched::deliver("pointerDragged", [&] { c->pointerDragged(x, y); });
+}
+void pointerReleased(int x, int y) {
+    if (PortCanvas* c = g_started ? canvas() : nullptr) sched::deliver("pointerReleased", [&] { c->pointerReleased(x, y); });
+}
+#endif
 void hideNotify() { if (PortCanvas* c = g_started ? canvas() : nullptr) { try { c->hideNotify(); } catch (JavaThrow&) {} } }
 void showNotify() { if (PortCanvas* c = g_started ? canvas() : nullptr) { try { c->showNotify(); } catch (JavaThrow&) {} } }
 bool finished() { return g_quit; }

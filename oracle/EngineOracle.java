@@ -28,6 +28,8 @@ import java.util.Map;
  *                          the way the native glue sends them to a portrait phone game)
  *   oracle.stop_on_destroy "true": the trace ends when the game calls notifyDestroyed
  *   oracle.threads         "services" or "hook" (see oracle.OracleThread)
+ *   oracle.ignore          Class.field (statics and the canvas's fields) hashed by array length only:
+ *                          what the original cannot reproduce here, such as pixels read back with getRGB
  *   oracle.width/height    the handset's screen
  *   oracle.names           e=Game,... runs the recompiled reference source instead of the original
  *                          class files (to tell decompiler artifacts from translation problems)
@@ -62,6 +64,7 @@ public final class EngineOracle {
     }
     static final List<String> ORDER = list("oracle.classes");
     static final List<String> GAME_CLASSES = new ArrayList<>();
+    static final java.util.Set<String> IGNORE = new java.util.HashSet<>(list("oracle.ignore"));
     static {
         for (String c : ORDER) GAME_CLASSES.add(n(c));
         for (String c : list("oracle.object_classes")) GAME_CLASSES.add(n(c));
@@ -113,7 +116,14 @@ public final class EngineOracle {
     }
 
     static void put(Field f, Object owner) throws Exception {
-        long x = value(f.get(owner));
+        Object v = f.get(owner);
+        if (!IGNORE.isEmpty() && IGNORE.contains(prefix + f.getName())) {
+            long x = v == null ? 0 : v.getClass().isArray() ? mix(SEED, Array.getLength(v)) : 0;
+            hash = mix(hash, x);
+            if (lines != null) lines.println(prefix + f.getName() + "=" + Long.toUnsignedString(x) + " (ignored)");
+            return;
+        }
+        long x = value(v);
         hash = mix(hash, x);
         if (lines != null) lines.println(prefix + f.getName() + "=" + Long.toUnsignedString(x) + elements(f.get(owner)));
     }
@@ -274,16 +284,22 @@ public final class EngineOracle {
                 tickMarker(t);
                 for (String[] ev : events) {
                     if (Integer.parseInt(ev[0]) != t) continue;
-                    switch (ev[1]) {
-                        case "+": keyPressed.invoke(canvas, Integer.parseInt(ev[2])); break;
-                        case "-": keyReleased.invoke(canvas, Integer.parseInt(ev[2])); break;
-                        default: {
-                            if (pPressed == null) throw new IllegalStateException("pointer event in the script, but oracle.pointer is not set");
-                            int x = Integer.parseInt(ev[2]), y = Integer.parseInt(ev[3]);
-                            Method m = ev[1].equals("P") ? pPressed : ev[1].equals("R") ? pReleased : pDragged;
-                            if (pointer.equals("portrait")) m.invoke(canvas, height - y, x);
-                            else m.invoke(canvas, x, y);
+                    // an exception from an event handler ends that call only (the phone's event
+                    // thread, and engine_sched's deliver, log it and go on)
+                    try {
+                        switch (ev[1]) {
+                            case "+": keyPressed.invoke(canvas, Integer.parseInt(ev[2])); break;
+                            case "-": keyReleased.invoke(canvas, Integer.parseInt(ev[2])); break;
+                            default: {
+                                if (pPressed == null) throw new IllegalStateException("pointer event in the script, but oracle.pointer is not set");
+                                int x = Integer.parseInt(ev[2]), y = Integer.parseInt(ev[3]);
+                                Method m = ev[1].equals("P") ? pPressed : ev[1].equals("R") ? pReleased : pDragged;
+                                if (pointer.equals("portrait")) m.invoke(canvas, height - y, x);
+                                else m.invoke(canvas, x, y);
+                            }
                         }
+                    } catch (java.lang.reflect.InvocationTargetException e) {
+                        System.err.println("uncaught in event " + String.join(" ", ev) + ": " + e.getCause());
                     }
                 }
                 if (!done[0]) {

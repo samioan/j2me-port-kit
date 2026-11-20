@@ -26,6 +26,7 @@ typedef char16_t jchar;
 typedef bool jboolean;
 
 struct String;
+struct StringBuffer;
 struct Class;
 template<class T> struct Ref;
 
@@ -180,6 +181,13 @@ template<class T> struct CastTo<Ref<T>> {
         return Ref<T>(t);
     }
     static Ref<T> from(std::nullptr_t) { return nullptr; }
+    // `(Sub)this` in a base class's method: J2Cpp passes the raw this pointer
+    template<class U> static Ref<T> from(U* v) {
+        if (!v) return nullptr;
+        T* t = dynamic_cast<T*>(v);
+        if (!t) throwClassCast();
+        return Ref<T>(t);
+    }
 };
 template<class T> struct CastTo<Arr<T>> {
     template<class U> static Arr<T> from(const Ref<U>& v) {
@@ -246,10 +254,12 @@ struct String : Object {
     // java.lang.String constructors the games use (bytes decode as UTF-8 when named, else ISO-8859-1)
     String(const Arr<jbyte>& bytes, jint offset, jint length, const Ref<String>& encoding);
     String(const Arr<jbyte>& bytes, jint offset, jint length);
+    String(const Arr<jbyte>& bytes, const Ref<String>& encoding);
     explicit String(const Arr<jbyte>& bytes);
     String(const Arr<jchar>& chars, jint offset, jint length);
     explicit String(const Arr<jchar>& chars);
     explicit String(const Ref<String>& other);
+    explicit String(const Ref<StringBuffer>& buffer);
     jint length() { return static_cast<jint>(s.size()); }
     jchar charAt(jint i);
     Ref<String> substring(jint begin);
@@ -275,6 +285,7 @@ struct String : Object {
     jboolean endsWith(const Ref<String>& suffix);
     Arr<jbyte> getBytes();
     Arr<jchar> toCharArray();
+    void getChars(jint srcBegin, jint srcEnd, const Arr<jchar>& dst, jint dstBegin);
     jint hashCode() override;
     jboolean equals(const Ref<Object>& other) override;
     Ref<String> toString() override;
@@ -310,6 +321,7 @@ struct StringBuffer : Object {
     Ref<StringBuffer> append(jlong v);
     Ref<StringBuffer> append(jchar v);
     Ref<StringBuffer> append(jboolean v);
+    Ref<StringBuffer> append(const Arr<jchar>& v);
     // append(Object): its toString(), "null" for null
     template<class T, std::enable_if_t<!std::is_same_v<T, String>, int> = 0>
     Ref<StringBuffer> append(const Ref<T>& v) { return append(jstr(v)); }
@@ -398,6 +410,9 @@ struct Integer : Object {
     jint value;
     explicit Integer(jint v) : value(v) {}
     jint intValue() { return value; }
+    jbyte byteValue() { return static_cast<jbyte>(value); }
+    jshort shortValue() { return static_cast<jshort>(value); }
+    jlong longValue() { return value; }
     jint hashCode() override { return value; }
     jboolean equals(const Ref<Object>& other) override;
     Ref<String> toString() override { return jstr(value); }
@@ -599,6 +614,8 @@ struct StateSink {
     std::uint64_t hash = kSeed;
     std::vector<std::string>* lines = nullptr;
     std::string prefix;
+    // port.json oracle.ignore: "Class.field" (original class, source field) hashed by array length only
+    std::vector<std::string> ignored;
     static std::uint64_t mix(std::uint64_t h, std::uint64_t v) { return (h ^ v) * kPrime; }
     static std::uint64_t value(jint v) { return static_cast<std::uint64_t>(static_cast<std::int64_t>(v)); }
     static std::uint64_t value(jlong v) { return static_cast<std::uint64_t>(v); }
@@ -627,7 +644,21 @@ struct StateSink {
         for (jint i = 0; i < v.p->len; ++i) { if (i) s += ','; s += std::to_string(static_cast<long long>(v.p->data[i])); }
         return s + "]";
     }
+    template<class T> static std::uint64_t lengthOnly(const T&) { return 0; }
+    template<class T> static std::uint64_t lengthOnly(const Arr<T>& v) { return v.p ? mix(kSeed, static_cast<std::uint64_t>(v.p->len)) : 0; }
+    bool isIgnored(const char* name) const {
+        for (const std::string& f : ignored)
+            if (f.size() == prefix.size() + std::strlen(name) && f.compare(0, prefix.size(), prefix) == 0
+                && f.compare(prefix.size(), std::string::npos, name) == 0) return true;
+        return false;
+    }
     template<class T> void put(const char* name, const T& v) {
+        if (!ignored.empty() && isIgnored(name)) {
+            std::uint64_t x = lengthOnly(v);
+            hash = mix(hash, x);
+            if (lines) lines->push_back(prefix + name + "=" + std::to_string(x) + " (ignored)");
+            return;
+        }
         std::uint64_t x = value(v);
         hash = mix(hash, x);
         if (lines) lines->push_back(prefix + name + "=" + std::to_string(x) + elements(v));

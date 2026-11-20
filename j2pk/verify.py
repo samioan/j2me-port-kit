@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 
 from . import treehash
+from .oracle import checker_pointer
 from .config import KIT, game_module
 from .script import write_script
 
@@ -77,7 +78,7 @@ def main(port, argv) -> int:
                 extra = ["--width", str(w)] if w else []
                 ok &= run(f"replay-s{seed}-{'base' if not w else w}",
                           [port.checker, "--data", port.extracted, "--ticks", a.replay_ticks, "--seed", seed,
-                           "--script", script, "--verify-replay", "--quiet", *extra])
+                           "--script", script, "--verify-replay", "--quiet", *checker_pointer(port), *extra])
         return ok
 
     ok = True

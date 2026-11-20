@@ -126,7 +126,7 @@ int main(int argc, char** argv) {
     long long seed = 12345;
     std::string script, trace, dumpPath, fontsPath, callsPath;
     std::multimap<int, std::string> shots;
-    bool describe = false, interpolation = false, verifyReplay = false, optionsMenu = false;
+    bool describe = false, interpolation = false, verifyReplay = false, optionsMenu = false, portrait = false;
     std::multimap<int, std::string> midShots;
     long long replayChecked = 0, replayMismatch = 0, replayFrames = 0;
     for (int i = 1; i < argc; ++i) {
@@ -152,6 +152,7 @@ int main(int argc, char** argv) {
         else if (a == "--mid-shot") { int t = std::atoi(next().c_str()); midShots.emplace(t, next()); interpolation = true; }
         else if (a == "--quiet") g_quiet = true;
         else if (a == "--font-metrics") fontsPath = next(); // for the oracle's Font
+        else if (a == "--pointer") portrait = next() == "portrait"; // port.json oracle.pointer
         else if (a == "--options-menu") optionsMenu = true; // the desktop configuration: OPTIONS entry and desktopFixes
         else { std::fprintf(stderr, "unknown option %s\n", a.c_str()); return 2; }
     }
@@ -160,17 +161,25 @@ int main(int argc, char** argv) {
         if (!readFile(g_saveIn, bytes)) { std::fprintf(stderr, "cannot read %s\n", g_saveIn.c_str()); return 2; }
         g_saves[kSaveName] = bytes;
     }
-    // script lines: "<tick> <+|-> <midpKeyCode>"
-    std::multimap<int, std::pair<bool, int>> events;
+    // script lines: "<tick> <+|-> <midpKeyCode>" or "<tick> <P|D|R> <x> <y>" (pointer press, drag,
+    // release at screen pixels; --pointer portrait delivers (height - y, x) like the oracle)
+    struct Event { char op; int a, b; };
+    std::multimap<int, Event> events;
     if (!script.empty()) {
         std::ifstream in(script);
         if (!in) { std::fprintf(stderr, "cannot read %s\n", script.c_str()); return 2; }
         std::string line;
         while (std::getline(in, line)) {
             std::istringstream ls(line);
-            int t, key;
+            int t, a, b = 0;
             std::string op;
-            if (ls >> t >> op >> key) events.emplace(t, std::make_pair(op == "+", key));
+            if (!(ls >> t >> op >> a) || op.size() != 1) continue;
+            if (op == "P" || op == "D" || op == "R") {
+                if (!(ls >> b)) continue;
+                if (!GAME_POINTER) { std::fprintf(stderr, "%s: pointer events, but game_host.h has GAME_POINTER 0\n", script.c_str()); return 2; }
+                if (portrait) { int x = a; a = gameapi::kBaseHeight - b; b = x; }
+            }
+            events.emplace(t, Event{op[0], a, b});
         }
     }
     gameapi::Options options;
@@ -190,8 +199,16 @@ int main(int argc, char** argv) {
         if (t == callsTick) j2me::g_callTrace = std::fopen(callsPath.c_str(), "wb");
         auto range = events.equal_range(t);
         for (auto it = range.first; it != range.second; ++it) {
-            if (it->second.first) gameapi::keyPressed(it->second.second);
-            else gameapi::keyReleased(it->second.second);
+            const Event& e = it->second;
+            switch (e.op) {
+                case '+': gameapi::keyPressed(e.a); break;
+                case '-': gameapi::keyReleased(e.a); break;
+#if GAME_POINTER
+                case 'P': gameapi::pointerPressed(e.a, e.b); break;
+                case 'D': gameapi::pointerDragged(e.a, e.b); break;
+                case 'R': gameapi::pointerReleased(e.a, e.b); break;
+#endif
+            }
         }
         gameapi::tick();
         if (t == callsTick && j2me::g_callTrace) { std::fclose(j2me::g_callTrace); j2me::g_callTrace = nullptr; }

@@ -12,6 +12,10 @@
 #ifndef GAME_INPUT_BUFFER
 #define GAME_INPUT_BUFFER 0
 #endif
+// GAME_POINTER (game_host.h): 1 for a touch game; the glue then defines pointerPressed/Dragged/Released.
+#ifndef GAME_POINTER
+#define GAME_POINTER 0
+#endif
 
 namespace gameapi {
 
@@ -43,6 +47,11 @@ double tickSeconds();          // game-clock length of the tick just run (about 
 Frame frame();
 void keyPressed(int midpKey);
 void keyReleased(int midpKey);
+// Touch, in the game's screen pixels (kBaseWidth x kBaseHeight); the host maps window coordinates.
+// Called only when GAME_POINTER is 1 (glue made before it does not define them).
+void pointerPressed(int x, int y);
+void pointerDragged(int x, int y);
+void pointerReleased(int x, int y);
 void hideNotify();
 void showNotify();
 bool finished();               // the game reached its exit state

@@ -155,6 +155,7 @@ def main(port, argv) -> int:
 
 
 MAX_PAIRS = 120
+FITS = {"byte": (-128, 127), "short": (-32768, 32767), "char": (0, 65535)}
 COND = re.compile(r"\((byte|short|char)\)\(([^()?:]+(?:\([^()]*\))?) \? (-?\d+) : (-?\d+)\)")
 
 
@@ -166,7 +167,10 @@ def candidates(body_lines, body):
            if len(re.findall(r"\b" + re.escape(d) + r"\b", body)) == 1]
     for m in COND.finditer(inner):
         old = m.group(0)
-        if body.count(old) == 1:
+        # only when both constants fit: (byte)3072 is a constant 0, which matches the original's
+        # narrowing count but not its value (Assassin's Creed II d.d, a byte-typed shared stack value)
+        lo, hi = FITS[m.group(1)]
+        if body.count(old) == 1 and all(lo <= int(k) <= hi for k in (m.group(3), m.group(4))):
             out.append(("cond", old, f"{m.group(2)} ? ({m.group(1)}){m.group(3)} : ({m.group(1)}){m.group(4)}"))
     return out
 

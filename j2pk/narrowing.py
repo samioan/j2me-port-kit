@@ -27,6 +27,8 @@ from pathlib import Path
 from . import javatools
 OPS = ("i2b", "i2s", "i2c")
 FITS = {"i2b": ("baload", "i2b"), "i2s": ("baload", "saload", "i2b", "i2s"), "i2c": ("caload", "i2c")}
+CONST_CAST = re.compile(r"\((byte|short|char)\)\s*(-?)\s*(0x[0-9A-Fa-f]+|\d+)\b(?![\w.\[(])")
+CONST_RANGE = {"byte": (-128, 127), "short": (-32768, 32767), "char": (0, 65535)}
 NOOP_BEFORE = {"bastore": ("i2b", "i2s", "i2c"), "sastore": ("i2s", "i2c"), "castore": ("i2s", "i2c")}
 
 
@@ -194,6 +196,15 @@ def findings(port) -> tuple[list, int]:
                 if original_calls != rebuilt_calls:
                     print(f"{new}.{name}{desc}: call targets differ: original-only {dict(original_calls - rebuilt_calls)} "
                           f"rebuilt-only {dict(rebuilt_calls - original_calls)}")
+                    bad += 1
+        # a narrowing cast on a constant that does not fit folds to another value at compile time and
+        # leaves no i2b/i2s/i2c to count: (byte)3072 is 0 (a byte-typed local Vineflower fed constants)
+        for f in sorted((game / "src").rglob("*.java")):
+            for m in CONST_CAST.finditer(f.read_text(encoding="utf-8")):
+                v = int(m.group(3), 0) * (-1 if m.group(2) else 1)
+                lo, hi = CONST_RANGE[m.group(1)]
+                if not lo <= v <= hi:
+                    print(f"{f.name}: constant cast {m.group(0)} folds to another value (widen the local it is stored in)")
                     bad += 1
         return report, bad
 

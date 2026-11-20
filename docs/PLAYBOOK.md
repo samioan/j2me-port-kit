@@ -113,6 +113,11 @@ Describe the game in `port.json`'s `oracle` block (kit/oracle/EngineOracle.java 
   (extra threads only recorded; the game services them by hand in `tools/oracle/OracleHooks.java`
   and in `engine_glue.cpp`'s `Config::boundary`; use it when a thread blocks on a monitor).
 - `pointer`: `direct` or `portrait` for touch games; `stop_on_destroy` if the game exits itself.
+  A touch game also sets `GAME_POINTER 1` in `game_host.h`: the checker then plays the scripts'
+  `P`/`D`/`R` events (`kit/j2pk/script.py` `touch`) through the glue's `pointerPressed`/`Dragged`/`Released`.
+- `ignore`: `Class.field` entries (original names; statics and the canvas's fields) hashed by array
+  length only, for state the no-draw oracle cannot have: a buffer filled by `Image.getRGB` from an
+  offscreen image the game draws into (Assassin's Creed doubles its 240x320 picture by hand).
 
 `tools/scenarios.py`: `SYS_PROPS` (platform, manifest values, screen) and `scenario(seed, ticks)`,
 a boot sequence to gameplay plus seeded key mashing (`kit/j2pk/script.py`).

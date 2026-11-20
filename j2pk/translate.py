@@ -77,6 +77,15 @@ def class_names(port) -> dict:
     return names
 
 
+def cpp_member(name: str, class_names) -> str:
+    """A field's C++ name, as J2Cpp's safe(): a trailing _ when it is a C++ reserved word (J2Cpp's
+    CPP_RESERVED, read from its source) or an emitted class's name."""
+    text = (KIT / "java" / "J2Cpp.java").read_text(encoding="utf-8")
+    block = text[text.index("CPP_RESERVED = new HashSet<>(Arrays.asList("):]
+    reserved = set(re.findall(r'"(\w+)"', block[:block.index("));")]))
+    return name + "_" if name in reserved or name in set(class_names) else name
+
+
 def port_header(port) -> str:
     """gen/game_port.h: portClinitAll() (the emitted game classes' static initializers, in port.json
     emit order) and portCapture() (the state fingerprint in the order kit/oracle/EngineOracle.java
@@ -128,11 +137,23 @@ def port_header(port) -> str:
             state = fields.get(name, name)
             break
         lines += ["", "// port.json oracle.state: the game's state field (EngineOracle's trace column 3).",
-                  f"inline jint portState() {{ return {f'PortCanvas::{state}' if state else '0'}; }}"]
+                  f"inline jint portState() {{ return {f'PortCanvas::{cpp_member(state, [names.get(c, c) for c in port.emit])}' if state else '0'}; }}"]
     if o.get("classes"):
         canvas = names.get(o["canvas"], o["canvas"])
         lines += ["", "// The state fingerprint, in EngineOracle's order.",
                   f"inline void portCapture(StateSink& sink, {canvas}* canvas) {{"]
+        ignored = []  # port.json oracle.ignore: original Class.field -> original class + source field
+        merged = port.analysis / "names.merged.map"
+        renamed = {}
+        for line in (merged.read_text(encoding="utf-8").splitlines() if merged.exists() else []):
+            p = line.split()
+            if len(p) == 3 and p[0] == "field":
+                renamed[p[1].split(":")[0]] = p[2]
+        for entry in o.get("ignore") or []:
+            cls, _, fld = entry.partition(".")
+            ignored.append(f"{cls}.{renamed.get(entry, fld)}")
+        if ignored:
+            lines.append("    sink.ignored = {" + ", ".join(f'"{x}"' for x in ignored) + "};")
         for c in o["classes"]:
             lines.append(f'    sink.prefix = "{c}."; {names.get(c, c)}::portDumpStatics(sink);')
             if c == o["canvas"]:

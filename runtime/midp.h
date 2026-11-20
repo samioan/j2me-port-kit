@@ -67,6 +67,7 @@ struct Graphics : Object {
     void setColor(jint r, jint g, jint b) { setColor(((r & 255) << 16) | ((g & 255) << 8) | (b & 255)); }
     void setGrayScale(jint v) { setColor(v, v, v); }
     jint getColor() { return static_cast<jint>(color & 0xffffffu); }
+    jint getDisplayColor(jint rgb) { return rgb & 0xffffff; } // a 24-bit display
     jint getRedComponent() { return static_cast<jint>((color >> 16) & 0xff); }
     jint getGreenComponent() { return static_cast<jint>((color >> 8) & 0xff); }
     jint getBlueComponent() { return static_cast<jint>(color & 0xff); }
@@ -271,6 +272,19 @@ struct Manager {
 };
 
 // javax.microedition.rms. A store is a list of records kept by the host as one file.
+// The exception types are for catch clauses (J2Cpp's catch takes every JavaThrow; throwJava names
+// the kind).
+#define J2ME_RMS_EXCEPTION(Name, Base) \
+    struct Name : Base { \
+        Name() { kind = "javax.microedition.rms." #Name; } \
+        explicit Name(const Ref<String>& m) : Base(m) { kind = "javax.microedition.rms." #Name; } \
+    };
+J2ME_RMS_EXCEPTION(RecordStoreException, Exception)
+J2ME_RMS_EXCEPTION(RecordStoreFullException, RecordStoreException)
+J2ME_RMS_EXCEPTION(RecordStoreNotFoundException, RecordStoreException)
+J2ME_RMS_EXCEPTION(RecordStoreNotOpenException, RecordStoreException)
+J2ME_RMS_EXCEPTION(InvalidRecordIDException, RecordStoreException)
+#undef J2ME_RMS_EXCEPTION
 struct RecordEnumeration;
 struct RecordStore : Object {
     std::string name;

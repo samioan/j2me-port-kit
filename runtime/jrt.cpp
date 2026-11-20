@@ -175,6 +175,14 @@ Arr<jchar> String::toCharArray() {
     for (jint i = 0; i < length(); ++i) a[i] = s[static_cast<std::size_t>(i)];
     return a;
 }
+void String::getChars(jint srcBegin, jint srcEnd, const Arr<jchar>& dst, jint dstBegin) {
+    if (srcBegin < 0 || srcBegin > srcEnd || srcEnd > length())
+        throwJava("java.lang.StringIndexOutOfBoundsException", std::to_string(srcBegin < 0 ? srcBegin : srcEnd));
+    if (!dst.p) throwJava("java.lang.NullPointerException", "");
+    if (dstBegin < 0 || dstBegin > dst.length() - (srcEnd - srcBegin))
+        throwJava("java.lang.ArrayIndexOutOfBoundsException", std::to_string(dstBegin));
+    for (jint i = srcBegin; i < srcEnd; ++i) dst.p->data[dstBegin + i - srcBegin] = s[static_cast<std::size_t>(i)];
+}
 jint String::hashCode() {
     jint h = 0;
     for (char16_t c : s) h = static_cast<jint>(31u * static_cast<std::uint32_t>(h) + c);
@@ -207,6 +215,7 @@ String::String(const Arr<jbyte>& bytes, jint offset, jint length, const Ref<Stri
     for (auto& ch : e) if (ch >= u'a' && ch <= u'z') ch = static_cast<char16_t>(ch - 32);
     s = decodeBytes(bytes, offset, length, e == u"UTF-8" || e == u"UTF8");
 }
+String::String(const Arr<jbyte>& bytes, const Ref<String>& encoding) : String(bytes, 0, bytes.length(), encoding) {}
 String::String(const Arr<jbyte>& bytes, jint offset, jint length) : s(decodeBytes(bytes, offset, length, false)) {}
 String::String(const Arr<jbyte>& bytes) : s(decodeBytes(bytes, 0, bytes.length(), false)) {}
 String::String(const Arr<jchar>& chars, jint offset, jint length) {
@@ -219,6 +228,10 @@ String::String(const Ref<String>& other) {
     if (!other.p) throwNullPointer();
     s = other->s;
 }
+String::String(const Ref<StringBuffer>& buffer) {
+    if (!buffer.p) throwNullPointer();
+    s = buffer->s;
+}
 
 StringBuffer::StringBuffer(const Ref<String>& v) { if (!v.p) throwNullPointer(); s = v.get()->s; }
 Ref<StringBuffer> StringBuffer::append(const Ref<String>& v) { s += v.p ? v.get()->s : std::u16string(u"null"); return Ref<StringBuffer>(this); }
@@ -226,6 +239,11 @@ Ref<StringBuffer> StringBuffer::append(jint v) { return append(jstr(v)); }
 Ref<StringBuffer> StringBuffer::append(jlong v) { return append(jstr(v)); }
 Ref<StringBuffer> StringBuffer::append(jchar v) { s.push_back(v); return Ref<StringBuffer>(this); }
 Ref<StringBuffer> StringBuffer::append(jboolean v) { return append(jstr(v)); }
+Ref<StringBuffer> StringBuffer::append(const Arr<jchar>& v) {
+    if (!v.p) throwJava("java.lang.NullPointerException", "");
+    s.append(reinterpret_cast<const char16_t*>(v.p->data), static_cast<std::size_t>(v.length()));
+    return Ref<StringBuffer>(this);
+}
 Ref<StringBuffer> StringBuffer::insert(jint at, const Ref<String>& v) {
     if (at < 0 || at > length()) throwJava("java.lang.StringIndexOutOfBoundsException", std::to_string(at));
     s.insert(static_cast<std::size_t>(at), v.p ? v.get()->s : std::u16string(u"null"));

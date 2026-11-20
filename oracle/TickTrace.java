@@ -9,6 +9,8 @@ import java.util.*;
  * Launches a JVM running EngineOracle (args after "--") and records every method entry in the game's
  * classes during one tick: "class.method descriptor" per line.
  * usage: TickTrace <tick> <out> <classFilter,...> -- <jvm options and main class and args>
+ * -Dwatch.fields=Class.field,...: also every write to those fields during the tick, in call order:
+ * "= Class.field value @ Class.method descriptor +bytecodeIndex".
  */
 public class TickTrace {
     public static void main(String[] a) throws Exception {
@@ -60,6 +62,17 @@ public class TickTrace {
                             mer.addClassExclusionFilter("sun.*");
                             mer.setSuspendPolicy(EventRequest.SUSPEND_EVENT_THREAD);
                             mer.enable();
+                            for (String w : System.getProperty("watch.fields", "").split(",")) {
+                                if (!w.contains(".")) continue;
+                                String cls = w.substring(0, w.lastIndexOf('.')), name = w.substring(w.lastIndexOf('.') + 1);
+                                for (ReferenceType rt : vm.classesByName(cls)) {
+                                    Field f = rt.fieldByName(name);
+                                    if (f == null) { System.err.println("watch: no field " + w); continue; }
+                                    ModificationWatchpointRequest wr = erm.createModificationWatchpointRequest(f);
+                                    wr.setSuspendPolicy(EventRequest.SUSPEND_EVENT_THREAD);
+                                    wr.enable();
+                                }
+                            }
                             tracing = true;
                         } else if (tracing) {
                             out.flush();
@@ -70,6 +83,12 @@ public class TickTrace {
                         Method me = ((MethodEntryEvent) e).method();
                         if (Arrays.asList(filters).contains(me.declaringType().name()))
                         out.println(me.declaringType().name() + "." + me.name() + me.signature());
+                    } else if (e instanceof ModificationWatchpointEvent) {
+                        ModificationWatchpointEvent we = (ModificationWatchpointEvent) e;
+                        Location at = we.location();
+                        out.println("= " + we.field().declaringType().name() + "." + we.field().name() + " " + we.valueToBe()
+                                    + " @ " + at.declaringType().name() + "." + at.method().name() + at.method().signature()
+                                    + " +" + at.codeIndex());
                     } else if (e instanceof VMDeathEvent || e instanceof VMDisconnectEvent) {
                         return;
                     }

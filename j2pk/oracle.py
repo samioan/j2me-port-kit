@@ -102,6 +102,12 @@ def compile_oracle(port, adapter: Path, tool: Path) -> None:
     subprocess.run([str(javac), "-nowarn", "-cp", str(adapter), "-d", str(tool), *map(str, tool_sources)], check=True)
 
 
+def checker_pointer(port) -> list[str]:
+    """The checker's --pointer for port.json oracle.pointer (it maps P/D/R the way the oracle does)."""
+    mode = port.oracle.get("pointer", "")
+    return ["--pointer", mode] if mode else []
+
+
 def compiled_oracle(port) -> tuple[Path, Path]:
     """(adapter, tool) class folders, compiled once per version of their sources (javac twice costs
     about two seconds), in the tool cache."""
@@ -184,7 +190,7 @@ def main(port, argv) -> int:
         def run_cpp(seed, extra=()):
             script, _, cpp_trace = paths(seed)
             cmd = [str(args.exe), "--data", str(EXTRACTED), "--ticks", str(args.ticks), "--seed", str(seed),
-                   "--script", str(script), "--trace", str(cpp_trace), "--quiet", *extra]
+                   "--script", str(script), "--trace", str(cpp_trace), "--quiet", *checker_pointer(port), *extra]
             subprocess.run(cmd, check=True)
 
         if not args.script:

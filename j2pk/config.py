@@ -39,7 +39,7 @@ DEFAULTS = {
     "oracle": {},                       # EngineOracle's game description (kit/oracle/EngineOracle.java)
 }
 
-ORACLE_KEYS = {"classes", "object_classes", "midlet", "canvas", "state", "pointer", "stop_on_destroy", "threads", "show_notify"}
+ORACLE_KEYS = {"classes", "object_classes", "midlet", "canvas", "state", "pointer", "stop_on_destroy", "threads", "show_notify", "ignore"}
 
 
 @dataclass

@@ -132,6 +132,23 @@ every PoP port since (Sands of Time's module loop counter, `pop-sot-remastered@e
   unboxing in Soul of Darkness's `Actor.a(Object)` ([d01a5fd](https://github.com/samioan/soul-of-darkness-remastered/commit/d01a5fd))
   and The Two Thrones' `SoundQueue.run` (`pop-tt-remastered@1ec0178:tools/build_reference.py`, now `tools/fixes.py`).
 
+## 11. A narrow local fed constants that do not fit
+
+- **Symptom:** an oracle divergence in gameplay, a value that is 0 (or wrapped) where the original
+  has a speed or offset; `j2pk narrowing` is clean because javac folds the cast constant and emits
+  no `i2b`.
+- **Bytecode:** one int slot (or a stack value at a shared `putfield`) gets `iconst_0` on one path
+  and `sipush 3072` on another, with no narrowing anywhere. Vineflower types it `byte` from the
+  `iconst_0` and writes `var = c ? (byte)-3072 : (byte)3072`, which is 0.
+- **Detect:** `j2pk narrowing` reports `constant cast (byte)3072 folds to another value`; at run
+  time `j2pk bisect SEED --tick T --watch Class.field` names the method and bytecode index of the
+  first differing write.
+- **Fix:** `METHOD_PATCHES`: widen the local to int and drop the casts. `j2pk narrowing --fix` used
+  to "fix" the count by casting such constants (`(byte)(c ? 3072 : -3072)` to
+  `c ? (byte)3072 : (byte)-3072`), which keeps the wrong value; it now casts only constants that fit.
+- **First fixed:** Assassin's Creed II `d.d` (the player's horizontal speed) and Assassin's Creed III
+  `s.ao` (`tools/fixes.py` in both repos).
+
 ## Also: overloads chosen differently
 
 A byte or short argument makes Java pick another overload than the bytecode's `invokevirtual`
