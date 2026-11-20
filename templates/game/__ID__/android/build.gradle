@@ -1,0 +1,4 @@
+// The Android port: j2pk android builds it (kit/docs/PLAYBOOK.md, Android). The app is one module, app/.
+plugins {
+    id 'com.android.application' version '8.7.3' apply false
+}

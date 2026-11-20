@@ -13,7 +13,8 @@ the last `j2pk verify` result, what is open. An agent starting work reads this f
 3. [ ] Oracle: `port.json` oracle block complete (state field, threads model), `tools/scenarios.py`
        reaches gameplay; `j2pk oracle` identical on the vanilla build.
 4. [ ] Glue: `engine_glue.cpp` TODOs done; the game plays in `@@EXE@@.exe`.
-5. [ ] Desktop: widescreen patches, controls (`game_input.h`), options menu; oracle still identical.
+5. [ ] Desktop: widescreen patches, controls (`game_input.h`, optional input buffer), options menu
+       (pages from `PortNative.pageCount()`); oracle still identical.
 6. [ ] Release: launcher art, README, `build_dist.bat` passes, CI green.
 
 ## TODO left by `j2pk new`
@@ -26,6 +27,8 @@ the last `j2pk verify` result, what is open. An agent starting work reads this f
 - `engine_glue.cpp`: font sizes, which Runnables exist (config.run), inGameplay().
 - `tools/scenarios.py`: a boot sequence that reaches gameplay.
 - `launcher/assets/`: real banner and icon (the generated ones are placeholders).
+- Android (optional, kit/docs/references/android.md): `j2pk android`; the touch buttons
+  (`game_input.h` GAME_TOUCH_BUTTONS); `android/app/build.gradle` applicationId and release key.
 
 ## Last verify
 

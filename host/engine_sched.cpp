@@ -1,14 +1,7 @@
 // See engine_sched.h. From the Two Thrones' and the Forgotten Sands' engine_glue.cpp (the hook and
 // the service-thread models).
 #include "engine_sched.h"
-
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
+#include "fiber.h"
 
 #include <algorithm>
 
@@ -42,7 +35,7 @@ struct Service {
 std::vector<Service*> g_services;
 Service* g_currentService = nullptr;
 
-void CALLBACK serviceThread(void* param) {
+void serviceThread(void* param) {
     Service* s = static_cast<Service*>(param);
     try {
         g_config.run(s->runnable);
@@ -50,7 +43,7 @@ void CALLBACK serviceThread(void* param) {
         hostLog("service thread ended: " + jutf8(e.ex->toString()));
     }
     s->finished = true;
-    for (;;) SwitchToFiber(s->caller);
+    for (;;) fiber::switchTo(s->caller);
 }
 
 // One slice of every service thread, in start order (threads started during a slice wait for the next tick).
@@ -61,8 +54,8 @@ void runServices() {
         if (s->finished) continue;
         Service* outer = g_currentService;
         g_currentService = s;
-        s->caller = GetCurrentFiber();
-        SwitchToFiber(s->fiber);
+        s->caller = fiber::current();
+        fiber::switchTo(s->fiber);
         g_currentService = outer;
     }
 }
@@ -70,8 +63,8 @@ void runServices() {
 // A service thread's sleep/yield ends its slice.
 bool serviceBlock() {
     Service* s = g_currentService;
-    if (s == nullptr || GetCurrentFiber() != s->fiber) return false;
-    SwitchToFiber(s->caller);
+    if (s == nullptr || fiber::current() != s->fiber) return false;
+    fiber::switchTo(s->caller);
     return true;
 }
 
@@ -80,7 +73,7 @@ void endTick() {
     if (g_config.boundary) g_config.boundary();
     g_lastTickMs = g_clock - g_boundary;
     g_boundary = g_clock;
-    SwitchToFiber(g_hostFiber);
+    fiber::switchTo(g_hostFiber);
     System::virtualTime = g_clock;
 }
 
@@ -151,18 +144,18 @@ void onStart(const Ref<Object>& runnable) {
     }
     Service* s = new Service();
     s->runnable = runnable;
-    s->fiber = CreateFiber(1024 * 1024, serviceThread, s);
+    s->fiber = fiber::create(1024 * 1024, serviceThread, s);
     g_services.push_back(s);
 }
 
-void CALLBACK gameThread(void*) {
+void gameThread(void*) {
     try {
         if (g_runnable != nullptr) g_config.run(g_runnable);
     } catch (JavaThrow& e) {
         hostLog("game thread ended: " + jutf8(e.ex->toString()));
     }
     g_threadDone = true;
-    for (;;) SwitchToFiber(g_hostFiber);
+    for (;;) fiber::switchTo(g_hostFiber);
 }
 } // namespace
 
@@ -177,16 +170,15 @@ void install(const Config& config) {
 }
 
 void startGameFiber() {
-    g_hostFiber = ConvertThreadToFiber(nullptr);
-    if (!g_hostFiber) g_hostFiber = GetCurrentFiber();
-    g_gameFiber = CreateFiber(8 * 1024 * 1024, gameThread, nullptr);
+    g_hostFiber = fiber::convertThread();
+    g_gameFiber = fiber::create(8 * 1024 * 1024, gameThread, nullptr);
 }
 
 bool runTick() {
     if (!g_gameFiber) return false;
     g_showInterp = false;
     System::virtualTime = g_clock;
-    if (!g_threadDone) SwitchToFiber(g_gameFiber);
+    if (!g_threadDone) fiber::switchTo(g_gameFiber);
     return !g_threadDone;
 }
 

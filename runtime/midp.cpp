@@ -322,6 +322,8 @@ void PortNative::tileBuffer(const Ref<Image>& image, jint w, jint h) {
 void PortNative::layerScreen() { pushLayer(0, nullptr, 0, 0); }
 void PortNative::layerWorld(jint originX, jint originY) { pushLayer(1, nullptr, originX, originY); }
 void PortNative::layerTiles(jint id, jint originX, jint originY) { pushLayer(2, nullptr, originX, originY, id); }
+jint PortNative::pageCount() { return hostPageCount(); }
+Ref<String> PortNative::pageName(jint page) { return jstr(hostPageName(page)); }
 jint PortNative::settingCount(jint page) { return hostSettingCount(page); }
 Ref<String> PortNative::settingName(jint page, jint index) { return jstr(hostSettingName(page, index)); }
 Ref<String> PortNative::settingValue(jint page, jint index) { return jstr(hostSettingValue(page, index)); }
@@ -868,18 +870,32 @@ void measure(int key, FontFace& ff, char16_t c) {
 } // namespace
 #else
 namespace {
+// The platform host rasterizes (hostFontMetrics / hostGlyph, e.g. Android's Paint without
+// anti-aliasing); without one, glyphs are blank cells of a plausible width.
 FontFace& fontFace(int key) {
     FontFace& ff = g_fonts.faces[key];
     if (ff.advance.empty()) {
-        ff.height = g_fonts.px[key >> 3] + 2;
-        ff.ascent = g_fonts.px[key >> 3];
+        const int px = g_fonts.px[key >> 3];
+        if (!hostFontMetrics(g_fonts.face, px, key & 7, ff.height, ff.ascent)) {
+            ff.height = px + 2;
+            ff.ascent = px;
+        }
         ff.advance.assign(0x2000, -1);
         ff.glyph.resize(0x2000);
     }
     return ff;
 }
-void measure(int, FontFace& ff, char16_t c) {
-    if (c < 0x2000 && ff.advance[c] < 0) ff.advance[c] = (ff.height * 5) / 9;
+void measure(int key, FontFace& ff, char16_t c) {
+    if (c >= 0x2000 || ff.advance[c] >= 0) return;
+    int advance = 0, width = 0;
+    auto& mask = ff.glyph[c];
+    if (hostGlyph(g_fonts.face, g_fonts.px[key >> 3], key & 7, c, ff.height, advance, width, mask) && width >= 0
+        && mask.size() == static_cast<std::size_t>(width) * static_cast<std::size_t>(ff.height)) {
+        ff.advance[c] = advance;
+    } else {
+        mask.clear();
+        ff.advance[c] = (ff.height * 5) / 9;
+    }
 }
 } // namespace
 #endif

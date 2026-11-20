@@ -7,6 +7,12 @@
 
 #include "game_host.h"
 
+// GAME_INPUT_BUFFER (game_host.h): 1 once the port's tools/port_java/PortConfig has inputBuffer and
+// inputTick (docs/PLAYBOOK.md, controls); the host then offers INPUT BUFFER and sets Options.inputBuffer.
+#ifndef GAME_INPUT_BUFFER
+#define GAME_INPUT_BUFFER 0
+#endif
+
 namespace gameapi {
 
 // Nokia key codes the game reads in keyPressed/keyReleased.
@@ -27,6 +33,7 @@ struct Options {
     int screenWidth = kBaseWidth; // logical width; height is always kBaseHeight
     bool interpolation = false; // record draw calls so renderInterpolated can present between ticks
     bool optionsMenu = false;   // add the OPTIONS entry to the game's menus (set before start)
+    bool inputBuffer = false;   // PC input buffer (PortConfig.inputTick): changes play, so off for the checker
 };
 
 void configure(const Options& options);
@@ -45,7 +52,7 @@ void shutdown();               // MIDlet.destroyApp: flush the save record
 int gameState();
 int levelIndex();
 bool inGameplay();
-// 0 = menus/prompts, 1 = free gameplay.
+// 0 = menus/prompts, 1 = free gameplay; a game may add its own (a prompt over play) for game_input.h.
 int inputContext();
 std::uint64_t stateHash();
 std::string describeState();

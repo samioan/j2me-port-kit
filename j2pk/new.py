@@ -30,7 +30,8 @@ from .config import KIT
 
 TEMPLATES = KIT / "templates" / "game"
 CANVAS_BASES = {"javax/microedition/lcdui/Canvas", "com/nokia/mid/ui/FullCanvas", "javax/microedition/lcdui/game/GameCanvas"}
-TEXT_SUFFIXES = {".json", ".md", ".txt", ".py", ".ps1", ".bat", ".h", ".cpp", ".rc", ".yml", ".java", ".map", ""}
+TEXT_SUFFIXES = {".json", ".md", ".txt", ".py", ".ps1", ".bat", ".h", ".cpp", ".rc", ".yml", ".java", ".map", ".gradle", ".xml",
+                 ".properties", ""}
 
 
 def class_info(data: bytes):
@@ -116,6 +117,8 @@ def width_choices(w: int, h: int) -> list[tuple[int, str]]:
 
 
 def camel(title: str) -> str:
+    # "Assassin's Creed" -> AssassinsCreed: an apostrophe joins, it does not start a word
+    title = re.sub(r"['’]", "", title)
     return "".join(w[:1].upper() + w[1:] for w in re.findall(r"[A-Za-z0-9]+", title))
 
 
@@ -172,9 +175,18 @@ def placeholder_art(root: Path, title: str, ico_name: str) -> None:
 RECORD = ".j2pk-template.json"
 
 
+def derived(values: dict) -> dict:
+    """Values computed from the recorded ones, so records made before they existed still render."""
+    title = values.get("TITLE", "")
+    # Android string resources: XML-escaped, and ' and " need a backslash
+    xml = title.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("'", "\\'").replace('"', '\\"')
+    return {"TITLE_XML": xml}
+
+
 def render_tree(values: dict) -> dict:
     """{relative posix path: bytes} of templates/game rendered with `values` (LF line ends;
     write_file gives .bat/.cmd CRLF)."""
+    values = {**derived(values), **values}
     out = {}
     for src in sorted(TEMPLATES.rglob("*")):
         if src.is_dir():

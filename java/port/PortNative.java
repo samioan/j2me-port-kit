@@ -38,7 +38,19 @@ final class PortNative {
    static void sides(Graphics g, int left, int right, int fade) {
    }
 
-   /** Number of entries on a settings page (0 display, 1 audio, 2 keyboard, 3 gamepad). */
+   /**
+    * Number of settings pages: 0 display, 1 audio, 2 keyboard, 3 gamepad, 4 controls (input
+    * smoothing), and on Android 5 touch. A menu lists pageName(0 .. pageCount() - 1).
+    */
+   static int pageCount() {
+      return 0;
+   }
+
+   static String pageName(int page) {
+      return null;
+   }
+
+   /** Number of entries on a settings page. */
    static int settingCount(int page) {
       return 0;
    }

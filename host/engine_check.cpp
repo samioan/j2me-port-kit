@@ -96,6 +96,12 @@ std::string hostSystemProperty(const std::string& key) { return key == "microedi
 void hostAudioStop() { g_audio = false; }
 bool hostAudioPlaying() { return g_audio; }
 // No host settings in the headless driver; the options menu shows empty pages.
+#ifndef _WIN32
+bool hostFontMetrics(const std::string&, int, int, int&, int&) { return false; }
+bool hostGlyph(const std::string&, int, int, char16_t, int, int&, int&, std::vector<std::uint8_t>&) { return false; }
+#endif
+int hostPageCount() { return 0; }
+std::string hostPageName(int) { return std::string(); }
 int hostSettingCount(int) { return 0; }
 std::string hostSettingName(int, int) { return std::string(); }
 std::string hostSettingValue(int, int) { return std::string(); }

@@ -1,9 +1,18 @@
-// @@TITLE@@'s desktop controls for kit/host/host_win32.cpp, which includes this inside its anonymous
-// namespace after PadButton: the actions (the four directions first, and ActPause, the one action
-// Esc may be rebound to), their settings names and menu labels, default bindings, the phone key each
-// sends, and the F1 help text.
+// @@TITLE@@'s controls for the kit's hosts (kit/host/host_core.h includes this inside namespace
+// j2mehost, after host_keys.h's VK_* keys and Pad* buttons): the actions (the four directions first,
+// and ActPause, the one action Esc may be rebound to), their settings names and menu labels, default
+// bindings, the phone key each sends, and the F1 help text. Windows and Android share all of it.
 //
 // TODO: name the actions after what the game does with each key (see kit/docs/PLAYBOOK.md, controls).
+//
+// Touch (Android): without GAME_TOUCH_BUTTONS the host shows a d-pad, up to four buttons for the
+// bindable actions that send different keys in play, both softkeys and a phone keypad. To choose
+// the buttons, their labels and places (x, y: landscape screen 0..1; px, py: the portrait area
+// below the picture; size: 1 = the default button):
+//   #define GAME_TOUCH_BUTTONS
+//   constexpr TouchButtonDef kTouchButtons[] = {{ActFire, "FIRE", 0.90f, 0.78f, 0.84f, 0.60f, 1.3f}, ...};
+//   #define GAME_TOUCH_SOFT_LEFT "MENU"   // the softkeys' labels
+//   #define GAME_TOUCH_SOFT_RIGHT "PAUSE"
 #pragma once
 
 enum Action { ActUp, ActDown, ActLeft, ActRight, ActFire, ActAlt, ActStar, ActPound, ActConfirm, ActPause, ActBack, ActSoftLeft, ActCount };

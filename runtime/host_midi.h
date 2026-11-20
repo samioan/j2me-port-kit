@@ -1,6 +1,7 @@
-// Music for the Windows host: a small Standard MIDI File sequencer on its own thread, sending to the
-// system MIDI synthesizer (midiOut). It replaces MCI, whose synchronous open of every track stalled
-// the game each time music started, looped or a jingle interrupted it.
+// Music: Standard MIDI File and Nokia ringing tone parsing for every host, and for the Windows host a
+// small sequencer on its own thread, sending to the system MIDI synthesizer (midiOut). It replaces
+// MCI, whose synchronous open of every track stalled the game each time music started, looped or a
+// jingle interrupted it.
 //
 // Tracks play as the game mixed them; only the user's volume scales their channel volumes (CC7).
 #pragma once
@@ -28,6 +29,11 @@ bool parseMidi(const std::vector<std::uint8_t>& data, MidiSong& out, std::string
 // closest General MIDI voice to the phones' buzzer.
 bool parseNokiaTone(const std::vector<std::uint8_t>& data, MidiSong& out, std::string& error);
 
+// A song as a format 0 Standard MIDI File (a tick is a millisecond), for players that take files
+// (Android's MediaPlayer).
+std::vector<std::uint8_t> writeMidiFile(const MidiSong& song);
+
+// The Windows player (midiOut). Other hosts play writeMidiFile's output themselves.
 class MidiPlayer {
 public:
     MidiPlayer();

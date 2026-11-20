@@ -5,6 +5,11 @@
 #include <string>
 #include <vector>
 
+// The PC input buffer (CONTROLS > INPUT BUFFER): 1 once tools/port_java/PortConfig.java has
+// `static boolean inputBuffer` and `static void inputTick()` patched in where the game latches its
+// keys (kit/docs/PLAYBOOK.md, controls). engine_glue.cpp then passes Options.inputBuffer on.
+#define GAME_INPUT_BUFFER 0
+
 namespace gameapi {
 // The original handset's screen; the port widens it.
 constexpr int kBaseWidth = @@BASE_W@@, kBaseHeight = @@BASE_H@@;

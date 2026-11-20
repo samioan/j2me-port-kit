@@ -118,10 +118,14 @@ public final class J2Cpp {
      * (a derived declaration hides every base overload of that name), so a name is mangled with its
      * signature whenever it is overloaded or collides with a field anywhere in the class's family
      * (all emitted classes related by inheritance). Overrides therefore keep one name across the family.
+     * A static method with the same name and signature as an instance method in the family (legal
+     * in bytecode, which obfuscators produce) gets its own "s_" name: MSVC lets a static hide an
+     * inherited virtual, GCC and Clang (the Android NDK) reject it.
      */
     void assignMethodNames(JCClassDecl c, List<JCClassDecl> all) {
         Set<ClassSymbol> family = family(c.sym, all);
         Map<String, Set<String>> sigs = new HashMap<>();
+        Set<String> instanceSigs = new HashSet<>();
         Set<String> fields = new HashSet<>();
         for (JCClassDecl k : all) {
             if (!family.contains(k.sym)) continue;
@@ -129,6 +133,7 @@ public final class J2Cpp {
                 if (d instanceof JCMethodDecl) {
                     JCMethodDecl m = (JCMethodDecl) d;
                     sigs.computeIfAbsent(m.name.toString(), x -> new HashSet<>()).add(sig(m));
+                    if (!m.sym.isStatic()) instanceSigs.add(m.name + "/" + sig(m));
                 }
                 if (d instanceof JCVariableDecl) fields.add(((JCVariableDecl) d).name.toString());
             }
@@ -140,6 +145,7 @@ public final class J2Cpp {
             if (n.equals("<init>")) continue;
             String name = safe(n);
             if (sigs.get(n).size() > 1 || fields.contains(n) || emit.contains(n)) name = "m_" + n + "_" + sig(m);
+            if (m.sym.isStatic() && instanceSigs.contains(n + "/" + sig(m))) name = "s_" + n + "_" + sig(m);
             methodNames.put(m.sym, name);
         }
     }

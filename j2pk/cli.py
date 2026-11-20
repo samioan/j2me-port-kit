@@ -8,6 +8,8 @@
   narrowing                 narrowing casts and call targets vs the original; new findings only
   translate [--vanilla]     apply tools/port_patches.py + port_java, translate to <id>/port/gen
   build [Debug|Release]     the native build and its tests (<id>/port/build.bat)
+  android [--release] [--install] [--with-jar]
+                            the Android APK (<id>/android, Gradle + NDK; see j2pk android --help)
   oracle [--seeds ..|--smoke]  original class files vs the Release checker, tick by tick (seeds in parallel)
   verify [--stages ..]      every gate, one line each (logs in <id>/analysis/logs)
   status                    PORT_STATUS phase, next TODO, gate results, kit behind or not
@@ -73,7 +75,7 @@ def main(argv=None) -> int:
     modules = {"reference": "reference", "narrowing": "narrowing", "translate": "translate", "oracle": "oracle",
                "verify": "verify", "bytecode": "bytecode", "outline": "outline", "status": "status",
                "errors": "errors", "method": "method", "bisect": "bisect", "sync": "sync", "docs": "docs",
-               "patches": "patches"}
+               "patches": "patches", "android": "android"}
     if cmd not in modules:
         print(f"unknown command {cmd!r}\n{__doc__}")
         return 2

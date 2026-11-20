@@ -327,6 +327,8 @@ struct PortNative {
     // draw it shifted inside the blits' own clips, with its wrapped copies, instead of moving the clips.
     static void tileBuffer(const Ref<Image>& image, jint w, jint h);
     // In-game options menu (full build): host settings by page and index.
+    static jint pageCount();
+    static Ref<String> pageName(jint page);
     static jint settingCount(jint page);
     static Ref<String> settingName(jint page, jint index);
     static Ref<String> settingValue(jint page, jint index);
@@ -341,12 +343,21 @@ bool recorderHasFrame();
 bool recorderReplay(double alpha, Graphics& out);
 
 // Host hooks (implemented by the platform layer).
+int hostPageCount();
+std::string hostPageName(int page);
 int hostSettingCount(int page);
 std::string hostSettingName(int page, int index);
 std::string hostSettingValue(int page, int index);
 void hostSettingChange(int page, int index, int direction);
 bool hostSettingCapturing();
 void hostSettingsClosed();
+#ifndef _WIN32
+// Fonts on hosts without GDI: a face's height and ascent in pixels, and one glyph's coverage mask
+// (width x height bytes, 1 = ink, rows from the top of the cell) and advance. style: Font STYLE_* bits.
+bool hostFontMetrics(const std::string& face, int px, int style, int& height, int& ascent);
+bool hostGlyph(const std::string& face, int px, int style, char16_t c, int height, int& advance, int& width,
+               std::vector<std::uint8_t>& mask);
+#endif
 bool hostLoadSave(const std::string& name, std::vector<std::uint8_t>& out);
 bool hostStoreSave(const std::string& name, const std::vector<std::uint8_t>& data);
 bool hostDeleteSave(const std::string& name);

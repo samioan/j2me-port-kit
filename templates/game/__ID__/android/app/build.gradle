@@ -1,0 +1,55 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'org.j2mekit.@@SHORT_LOWER@@'
+    compileSdk 35
+    ndkVersion '27.2.12479018'
+
+    defaultConfig {
+        // TODO: your own reverse-domain id before you share builds (it identifies the app and its saves)
+        applicationId 'org.j2mekit.@@SHORT_LOWER@@'
+        minSdk 24
+        targetSdk 35
+        versionCode 1
+        versionName '0.1.0'
+        ndk {
+            abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64'
+        }
+        externalNativeBuild {
+            cmake {
+                arguments '-DANDROID_STL=c++_static'
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            // TODO: a release key (signingConfigs) before you share builds; the debug key is for your own devices
+            signingConfig signingConfigs.debug
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path '../CMakeLists.txt'
+            version '3.22.1'
+        }
+    }
+
+    sourceSets {
+        main {
+            // the kit's NativeActivity (org.j2mekit.host.J2meActivity)
+            java.srcDirs += ['../../../kit/android/java']
+            // assets/game.jar: only in personal builds (j2pk android --with-jar)
+            assets.srcDirs = ['../assets']
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}

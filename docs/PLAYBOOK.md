@@ -177,11 +177,47 @@ Desktop features are `tools/port_patches.py` (asserting text patches on a copy o
 - In-game PC options: a port menu entry and state calling `PortNative.setting*` (an entry the game
   hides anyway can become it, as Blood+'s menu item 9; `options.optionsMenu`, never in the oracle).
   The port's own classes are initialized by `portClinitAll()` after the game's. See a finished
-  port's `PortMenu.java` for the pattern (TT, Blood+); it must use the game's own fonts.
+  port's `PortMenu.java` for the pattern (TT, Blood+); it must use the game's own fonts. List the
+  pages with `PortNative.pageCount()` / `pageName(page)`, not a fixed array: 0-3 are display,
+  audio, keyboard and gamepad as before, 4 is CONTROLS (input smoothing), and Android adds 5, TOUCH.
+- Controls. The host smooths input for every game (CONTROLS page, `[controls]` in settings.ini;
+  `kit/host/host_core.h`): NEWEST DIRECTION (of two opposite directions the newest wins, the older
+  comes back when it ends), STICK SMOOTHING (hysteresis at the deadzone, a wider Left/Right sector)
+  and TAP HOLD (a press lasts at least N ticks, so short taps and touch buttons are not lost).
+  These change only what the host sends, never the engine. Map context-dependent keys in
+  `game_input.h`'s `gameKeyFor(action, ctx)`, with `inputContext()` returning more than 0/1 where a
+  screen reads other keys (WW's death prompt is 2: Jump and Attack answer TRY AGAIN).
+- Input buffer (game-side, optional). The game acts on a jump or attack only in the tick it is new
+  and only in some states, so a press made while landing or turning is lost. In
+  `tools/port_java/PortConfig.java`: `static boolean inputBuffer` and `static void inputTick()`,
+  patched in right where the game latches its keys (WW: after `bt = ~bs & bu; bs = bu;`; SoT: at
+  the start of `Game.e()`, before presses become holds). While the key is still held, a press no
+  state that reads it has seen is offered again once, when the player can act on it, at most a
+  few ticks (3-5) after the press; a press the game could act on is never repeated, and nothing
+  happens outside free play or in a fight. Then `#define GAME_INPUT_BUFFER 1` in `game_host.h`:
+  the host shows INPUT BUFFER and the glue passes `Options.inputBuffer`. Off in the checker and
+  the oracle; check it with scripted runs (`--describe-every 1`) and `--verify-replay` with it on.
 
 Exit: `j2pk verify` all gates.
 
-## 5. Release
+## 5. Android
+
+`<id>/android` is a Gradle project around the same `port/gen` (`kit/cmake/j2me_android.cmake`,
+`kit/host/android/host_android.cpp`, `kit/android/java`). `j2pk android [--release] [--install]`
+builds it with the Android SDK, NDK r27 and CMake 3.22 (Android Studio's SDK Manager). The APK has
+no game data: on first start the player picks their JAR (checked like the launcher does);
+`--with-jar` bundles `roms/<jar>` for your own devices only.
+
+Everything on the PC options pages works on Android (DISPLAY has ORIENTATION instead of
+FULLSCREEN), plus TOUCH: the on-screen controls (auto/on/off, opacity, size, fixed or floating
+d-pad, vibration, EDIT LAYOUT to drag and pinch them, per orientation). Gamepads use the same
+bindings and remapping as XInput (Xbox button positions). Choose the touch buttons in
+`game_input.h` (`GAME_TOUCH_BUTTONS`); [references/android.md](references/android.md) has the
+details, what the generated code needs from Clang, and dual-screen handhelds.
+
+Exit: the APK starts, imports the JAR, plays with touch and a gamepad in both orientations.
+
+## 6. Release
 
 Real launcher art (`launcher/assets`, nothing from the game), README, `build_dist.bat`, CI green,
 `git tag vX.Y.Z` (the release workflow builds, packages and publishes; installed launchers update).

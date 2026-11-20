@@ -1,7 +1,9 @@
 #include "host_midi.h"
 
+#ifdef _WIN32
 #include <windows.h>
 #include <mmsystem.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -219,6 +221,42 @@ bool parseNokiaTone(const std::vector<std::uint8_t>& data, MidiSong& out, std::s
     return true;
 }
 
+// ---------------------------------------------------------------- Standard MIDI File out
+
+std::vector<std::uint8_t> writeMidiFile(const MidiSong& song) {
+    // Format 0, 1000 ticks per quarter note at 60 bpm (1,000,000 us per quarter): a tick is a millisecond.
+    std::vector<std::uint8_t> track;
+    auto vlq = [&](std::uint32_t v) {
+        std::uint8_t bytes[5];
+        int n = 0;
+        bytes[n++] = static_cast<std::uint8_t>(v & 0x7f);
+        while (v >>= 7) bytes[n++] = static_cast<std::uint8_t>(0x80 | (v & 0x7f));
+        while (n) track.push_back(bytes[--n]);
+    };
+    vlq(0);
+    track.insert(track.end(), {0xff, 0x51, 0x03, 0x0f, 0x42, 0x40});
+    std::uint32_t last = 0;
+    for (const MidiSong::Event& e : song.events) {
+        const std::uint32_t at = static_cast<std::uint32_t>(std::max(0.0, e.ms) + 0.5);
+        vlq(at > last ? at - last : 0);
+        last = std::max(last, at);
+        const std::uint8_t status = static_cast<std::uint8_t>(e.msg & 0xff);
+        track.push_back(status);
+        track.push_back(static_cast<std::uint8_t>((e.msg >> 8) & 0x7f));
+        const unsigned kind = status >> 4;
+        if (kind != 0xc && kind != 0xd) track.push_back(static_cast<std::uint8_t>((e.msg >> 16) & 0x7f));
+    }
+    const std::uint32_t end = static_cast<std::uint32_t>(std::max(0.0, song.lengthMs) + 0.5);
+    vlq(end > last ? end - last : 0);
+    track.insert(track.end(), {0xff, 0x2f, 0x00});
+    std::vector<std::uint8_t> out = {'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 0, 0, 1, 0x03, 0xe8, 'M', 'T', 'r', 'k'};
+    const std::uint32_t n = static_cast<std::uint32_t>(track.size());
+    out.insert(out.end(), {static_cast<std::uint8_t>(n >> 24), static_cast<std::uint8_t>(n >> 16), static_cast<std::uint8_t>(n >> 8), static_cast<std::uint8_t>(n)});
+    out.insert(out.end(), track.begin(), track.end());
+    return out;
+}
+
+#ifdef _WIN32
 // ---------------------------------------------------------------- player thread
 
 struct MidiPlayer::Impl {
@@ -399,5 +437,6 @@ std::vector<std::string> MidiPlayer::takeLog() {
     l.swap(impl_->log);
     return l;
 }
+#endif // _WIN32
 
 } // namespace j2mehost

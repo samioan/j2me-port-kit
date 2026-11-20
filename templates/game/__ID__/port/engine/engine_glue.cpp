@@ -33,6 +33,9 @@ using namespace j2me;
 
 void configure(const Options& options) {
     // TODO (widescreen): pass options.screenWidth to the port patches (tools/port_java/PortConfig).
+#if GAME_INPUT_BUFFER
+    PortConfig::inputBuffer = options.inputBuffer; // PortConfig.inputTick (game_host.h)
+#endif
     sched::setInterpolation(options.interpolation);
     const bool menu = g_started ? g_options.optionsMenu : options.optionsMenu;
     g_options = options;
@@ -52,6 +55,9 @@ void start(std::int64_t randomSeed, bool) {
     sched::install(config);
     sched::setInterpolation(g_options.interpolation);
     portClinitAll();
+#if GAME_INPUT_BUFFER
+    PortConfig::inputBuffer = g_options.inputBuffer; // after the class initializers reset it
+#endif
     sched::ensureScreen(g_options.screenWidth, kBaseHeight);
     (void)randomSeed; // the game seeds java.util.Random from the (deterministic) game clock
     g_midlet = jnew<PortMidlet>();
