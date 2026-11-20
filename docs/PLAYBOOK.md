@@ -113,6 +113,11 @@ Describe the game in `port.json`'s `oracle` block (kit/oracle/EngineOracle.java 
   (extra threads only recorded; the game services them by hand in `tools/oracle/OracleHooks.java`
   and in `engine_glue.cpp`'s `Config::boundary`; use it when a thread blocks on a monitor).
 - `pointer`: `direct` or `portrait` for touch games; `stop_on_destroy` if the game exits itself.
+  `rotated` for a portrait phone whose game draws its landscape picture turned a quarter turn into
+  the portrait screen (each draw at `(480 - y, x)`; AC III): `oracle.width/height` stay portrait,
+  the glue gives the game a portrait screen with `sched::Config::rotated` (the host sees landscape)
+  and sends touches as `(portrait width - y, x)`; scripts touch in landscape pixels. A rotated
+  picture looks clipped and sideways in checker screenshots (`--shot`) until this is set.
   A touch game also sets `GAME_POINTER 1` in `game_host.h`: the checker then plays the scripts'
   `P`/`D`/`R` events (`kit/j2pk/script.py` `touch`) through the glue's `pointerPressed`/`Dragged`/`Released`.
 - `ignore`: `Class.field` entries (original names; statics and the canvas's fields) hashed by array
@@ -185,6 +190,10 @@ Desktop features are `tools/port_patches.py` (asserting text patches on a copy o
   port's `PortMenu.java` for the pattern (TT, Blood+); it must use the game's own fonts. List the
   pages with `PortNative.pageCount()` / `pageName(page)`, not a fixed array: 0-3 are display,
   audio, keyboard and gamepad as before, 4 is CONTROLS (input smoothing), and Android adds 5, TOUCH.
+  Check it in screenshots with the checker's `--options-menu --sample-settings --shot T FILE`
+  (stand-in pages and rows). A touch game's screen also takes taps (rows, Back) and swallows the
+  release of a touch it took, or the release lands on the menu underneath once it closes (the AC
+  ports: menu tables of item ids get one more id, as in `PortMenu.install`).
 - Controls. The host smooths input for every game (CONTROLS page, `[controls]` in settings.ini;
   `kit/host/host_core.h`): NEWEST DIRECTION (of two opposite directions the newest wins, the older
   comes back when it ends), STICK SMOOTHING (hysteresis at the deadzone, a wider Left/Right sector)

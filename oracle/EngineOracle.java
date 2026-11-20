@@ -25,7 +25,9 @@ import java.util.Map;
  *                          startApp set current)
  *   oracle.state           the canvas's static int state field, alternatives separated by '|'
  *   oracle.pointer         "" (keys only), "direct" or "portrait" (touches arrive as (height - y, x),
- *                          the way the native glue sends them to a portrait phone game)
+ *                          the way the native glue sends them to a portrait phone game), or "rotated"
+ *                          (a portrait screen showing a landscape picture turned a quarter turn: the
+ *                          script's landscape (x, y) arrives as (width - y, x); the glue turns them)
  *   oracle.stop_on_destroy "true": the trace ends when the game calls notifyDestroyed
  *   oracle.threads         "services" or "hook" (see oracle.OracleThread)
  *   oracle.ignore          Class.field (statics and the canvas's fields) hashed by array length only:
@@ -295,6 +297,7 @@ public final class EngineOracle {
                                 int x = Integer.parseInt(ev[2]), y = Integer.parseInt(ev[3]);
                                 Method m = ev[1].equals("P") ? pPressed : ev[1].equals("R") ? pReleased : pDragged;
                                 if (pointer.equals("portrait")) m.invoke(canvas, height - y, x);
+                                else if (pointer.equals("rotated")) m.invoke(canvas, width - y, x);
                                 else m.invoke(canvas, x, y);
                             }
                         }

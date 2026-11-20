@@ -42,6 +42,11 @@ struct Config {
     // Whether this paint is recorded for in-between frames (interpolation on): usually "in gameplay",
     // the screens that redraw themselves completely every frame.
     std::function<bool()> recordPaint;
+    // The handset is portrait and the game draws its landscape picture turned a quarter turn
+    // clockwise (landscape (x, y) at portrait (screen width - 1 - y, x)): frame() turns it back, so
+    // the host sees landscape. The glue makes the screen portrait (ensureScreen(height, width)) and
+    // sends touches as (portrait width - y, x) (port.json oracle.pointer "rotated").
+    bool rotated = false;
 };
 
 constexpr jlong kClockStart = 1000000; // any value; games only use differences

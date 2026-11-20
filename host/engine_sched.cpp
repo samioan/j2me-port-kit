@@ -220,11 +220,26 @@ bool renderInterpolated(double alpha) {
 gameapi::Frame frame() {
     gameapi::Frame f;
     const Ref<Image>& image = (g_showInterp && g_interp != nullptr) ? g_interp : g_screen;
-    if (image != nullptr) {
-        f.pixels = image->pixels.data();
-        f.width = image->width;
-        f.height = image->height;
+    if (image == nullptr) return f;
+    if (g_config.rotated) {
+        // portrait w x h -> landscape h x w: landscape (x, y) = portrait (w - 1 - y, x)
+        static std::vector<std::uint32_t> turned;
+        const int w = image->width, h = image->height;
+        turned.resize(static_cast<std::size_t>(w) * h);
+        const std::uint32_t* src = image->pixels.data();
+        for (int y = 0; y < w; ++y) {
+            std::uint32_t* row = turned.data() + static_cast<std::size_t>(y) * h;
+            const std::uint32_t* col = src + (w - 1 - y);
+            for (int x = 0; x < h; ++x) row[x] = col[static_cast<std::size_t>(x) * w];
+        }
+        f.pixels = turned.data();
+        f.width = h;
+        f.height = w;
+        return f;
     }
+    f.pixels = image->pixels.data();
+    f.width = image->width;
+    f.height = image->height;
     return f;
 }
 

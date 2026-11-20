@@ -105,7 +105,8 @@ def compile_oracle(port, adapter: Path, tool: Path) -> None:
 def checker_pointer(port) -> list[str]:
     """The checker's --pointer for port.json oracle.pointer (it maps P/D/R the way the oracle does)."""
     mode = port.oracle.get("pointer", "")
-    return ["--pointer", mode] if mode else []
+    # "rotated": the glue turns landscape touches into the portrait screen's (sched Config.rotated)
+    return ["--pointer", mode] if mode and mode != "rotated" else []
 
 
 def compiled_oracle(port) -> tuple[Path, Path]:

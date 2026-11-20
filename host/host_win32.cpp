@@ -427,6 +427,10 @@ WINDOWPLACEMENT g_placement = {sizeof(WINDOWPLACEMENT)};
 HDC g_backDc = nullptr;
 HBITMAP g_backBitmap = nullptr;
 int g_backW = 0, g_backH = 0;
+// Where present() put the picture (client pixels) and its size in screen pixels: the mouse is the
+// touch screen of a touch game (GAME_POINTER).
+int g_picX = 0, g_picY = 0, g_picW = 0, g_picH = 0, g_frameW = 0, g_frameH = 0;
+bool g_mouseDown = false;
 
 int displayRefresh() {
     DEVMODEW dm = {};
@@ -450,7 +454,7 @@ void setFullscreen(bool on) {
         SetWindowPos(g_window, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
     }
     g_settings.fullscreen = on;
-    ShowCursor(on ? FALSE : TRUE);
+    if (!GAME_POINTER) ShowCursor(on ? FALSE : TRUE); // a touch game keeps the mouse pointer
 }
 
 void present(HDC dc) {
@@ -474,6 +478,7 @@ void present(HDC dc) {
         if (g_settings.integerScale && scale >= 1.0) scale = std::floor(scale);
         const int dw = std::max(1, static_cast<int>(f.width * scale + 0.5)), dh = std::max(1, static_cast<int>(f.height * scale + 0.5));
         const int dx = (cw - dw) / 2, dy = (ch - dh) / 2;
+        g_picX = dx, g_picY = dy, g_picW = dw, g_picH = dh, g_frameW = f.width, g_frameH = f.height;
         BITMAPINFO bi = {};
         bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
         bi.bmiHeader.biWidth = f.width;
@@ -577,6 +582,28 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_KEYUP:
             keyUp(static_cast<int>(wp));
             return 0;
+#if GAME_POINTER
+        case WM_LBUTTONDOWN: case WM_MOUSEMOVE: case WM_LBUTTONUP: {
+            // the mouse as the phone's touch screen, in the game's screen pixels
+            if (g_picW <= 0 || g_picH <= 0) return 0;
+            const int mx = static_cast<short>(LOWORD(lp)), my = static_cast<short>(HIWORD(lp));
+            const bool inside = mx >= g_picX && my >= g_picY && mx < g_picX + g_picW && my < g_picY + g_picH;
+            const int x = std::clamp((mx - g_picX) * g_frameW / g_picW, 0, g_frameW - 1);
+            const int y = std::clamp((my - g_picY) * g_frameH / g_picH, 0, g_frameH - 1);
+            if (msg == WM_LBUTTONDOWN && inside && !g_mouseDown) {
+                g_mouseDown = true;
+                SetCapture(hwnd);
+                gameapi::pointerPressed(x, y);
+            } else if (msg == WM_MOUSEMOVE && g_mouseDown) {
+                gameapi::pointerDragged(x, y);
+            } else if (msg == WM_LBUTTONUP && g_mouseDown) {
+                g_mouseDown = false;
+                ReleaseCapture();
+                gameapi::pointerReleased(x, y);
+            }
+            return 0;
+        }
+#endif
         case WM_GETMINMAXINFO: {
             MINMAXINFO* mm = reinterpret_cast<MINMAXINFO*>(lp);
             mm->ptMinTrackSize.x = kBaseW + 20;

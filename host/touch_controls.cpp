@@ -316,6 +316,16 @@ void Controls::updatePointer(int id, Pointer& p, float x, float y) {
     if (now >= 0) press(now, true);
 }
 
+bool Controls::claims(float x, float y) const {
+    if (editing_) return true;
+    if (g_settings.touchMode == TouchOff || !visible()) return false;
+    if (keypadOpen_ || hit(x, y) >= 0) return true;
+    if (!g_settings.floatingDpad) return false;
+    for (const auto& e : active())  // the floating d-pad takes touches in its half of the controls area
+        if (e.kind == Kind::Dpad && area_.contains(x, y) && (x < area_.x + area_.w * 0.5f) == (e.cx < area_.x + area_.w * 0.5f)) return true;
+    return false;
+}
+
 void Controls::pointerDown(int id, float x, float y) {
     const bool wasVisible = visible();
     if (!editing_ && g_settings.touchMode == TouchOff) return;

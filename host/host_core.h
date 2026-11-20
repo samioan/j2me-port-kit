@@ -79,7 +79,7 @@ struct Settings {
     int tapHold = 1;          // ticks; 0 = off
     bool inputBuffer = true;  // game-side, only with GAME_INPUT_BUFFER
     // touch (mobile)
-    int touchMode = TouchAuto;
+    int touchMode = GAME_POINTER ? TouchOff : TouchAuto; // a touch game draws its own controls
     int touchOpacity = 60;    // percent
     int touchSize = 100;      // percent of the default size
     bool floatingDpad = false; // the d-pad centres where the thumb lands

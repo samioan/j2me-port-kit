@@ -107,8 +107,10 @@ Rotating moves the controls with the screen, each orientation with its own layou
 
 ## Not yet
 
-- Games that read the touch screen themselves (`pointerPressed`, Blood+'s X1 build, FS): the
-  runtime has no pointer events yet; touches on the picture are ignored.
+- Games that read the touch screen themselves (`GAME_POINTER 1` in `game_host.h`): a finger on
+  the picture that is not on a touch control is the phone's touch screen (one finger at a time,
+  in screen pixels); TOUCH CONTROLS default to OFF for them, since such games draw their own. On
+  Windows the left mouse button is the touch screen. Not yet tried on a device.
 - The menu entry is still called what the port's `PortMenu` calls it ("PC OPTIONS").
 - Verified so far: the Windows build, the shared core's tests (`host_input_test`), a Linux build of
   the engine, and Blood+'s APK built with NDK r27 for arm64-v8a, armeabi-v7a and x86_64 (no Clang

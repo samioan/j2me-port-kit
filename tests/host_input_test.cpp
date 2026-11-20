@@ -64,7 +64,9 @@ void reset() {
 }
 
 int main() {
-    const std::string L = k(gameapi::KeyLeft), R = k(gameapi::KeyRight), F = k(gameapi::KeyFire);
+    // the phone keys the game's own bindings send in play (game_input.h; some games read digits only)
+    const std::string L = k(gameKeyFor(ActLeft, 1)), R = k(gameKeyFor(ActRight, 1)), F = k(gameKeyFor(ActFire, 1));
+    const std::string U = k(gameKeyFor(ActUp, 1));
 
     // newest direction wins, the older comes back
     reset();
@@ -127,7 +129,7 @@ int main() {
     pad.lx = 0.80f;
     pad.ly = 0.50f;
     padUpdate(pad);
-    check(events() == "+" + k(gameapi::KeyUp) + " +" + R, "square deadzone presses up and right");
+    check(events() == "+" + U + " +" + R, "square deadzone presses up and right");
     padDisconnected();
     events();
 
@@ -156,10 +158,10 @@ int main() {
     tc.pointerDown(1, dx + r * 0.7f, dy);
     check(events() == "+" + R, "d-pad right");
     tc.pointerMove(1, dx + r * 0.6f, dy - r * 0.6f);
-    check(events() == "+" + k(gameapi::KeyUp), "d-pad slides to up-right");
+    check(events() == "+" + U, "d-pad slides to up-right");
     tc.pointerUp(1);
     const std::string up = events();
-    check(up.find("-" + k(gameapi::KeyUp)) != std::string::npos && up.find("-" + R) != std::string::npos, "d-pad release");
+    check(up.find("-" + U) != std::string::npos && up.find("-" + R) != std::string::npos, "d-pad release");
     // the primary button, bottom right
     tc.pointerDown(2, 1920 * 0.90f, 1080 * 0.78f);
     check(events() == "+" + F, "touch fire");

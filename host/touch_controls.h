@@ -62,6 +62,8 @@ public:
     void pointerMove(int id, float x, float y);
     void pointerUp(int id);
     void cancelAll();
+    // Whether a touch at (x, y) belongs to the controls (else a touch game gets it, GAME_POINTER).
+    bool claims(float x, float y) const;
 
     bool visible() const;      // TOUCH CONTROLS: on, off, or auto (after a touch, until a gamepad or key)
     void draw(std::vector<Shape>& out) const;

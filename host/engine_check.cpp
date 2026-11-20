@@ -57,6 +57,20 @@ std::map<std::string, std::vector<std::uint8_t>> g_saves;
 std::string g_saveIn, g_saveOut;
 bool g_audio = false;
 bool g_quiet = false;
+// --sample-settings: stand-in pages and rows, so a port's options screen (PortMenu) can be checked in
+// screenshots; the real pages come from the host (host_core.cpp).
+bool g_samplePages = false;
+int g_sampleValue[4][4] = {};
+const char* const kSampleRows[4][4] = {{"FULLSCREEN", "WIDTH", "SMOOTH MOTION", "FRAME RATE"},
+                                       {"MUSIC VOLUME", "SOUND", "", ""},
+                                       {"UP", "DOWN", "LEFT", "RIGHT"},
+                                       {"FIRE", "PAUSE", "", ""}};
+const char* const kSamplePages[4] = {"DISPLAY", "AUDIO", "KEYBOARD", "GAMEPAD"};
+int sampleRows(int page) {
+    int n = 0;
+    while (n < 4 && kSampleRows[page][n][0]) ++n;
+    return n;
+}
 const char* const kSaveName = j2mehost::kSaveRecord;
 
 bool readFile(const std::string& path, std::vector<std::uint8_t>& out) {
@@ -95,17 +109,19 @@ std::string hostAppProperty(const std::string& key) {
 std::string hostSystemProperty(const std::string& key) { return key == "microedition.platform" ? j2mehost::kPlatform : ""; }
 void hostAudioStop() { g_audio = false; }
 bool hostAudioPlaying() { return g_audio; }
-// No host settings in the headless driver; the options menu shows empty pages.
+// No host settings in the headless driver: the options menu shows empty pages, or stand-ins (--sample-settings).
 #ifndef _WIN32
 bool hostFontMetrics(const std::string&, int, int, int&, int&) { return false; }
 bool hostGlyph(const std::string&, int, int, char16_t, int, int&, int&, std::vector<std::uint8_t>&) { return false; }
 #endif
-int hostPageCount() { return 0; }
-std::string hostPageName(int) { return std::string(); }
-int hostSettingCount(int) { return 0; }
-std::string hostSettingName(int, int) { return std::string(); }
-std::string hostSettingValue(int, int) { return std::string(); }
-void hostSettingChange(int, int, int) {}
+int hostPageCount() { return g_samplePages ? 4 : 0; }
+std::string hostPageName(int page) { return g_samplePages && page >= 0 && page < 4 ? kSamplePages[page] : std::string(); }
+int hostSettingCount(int page) { return g_samplePages && page >= 0 && page < 4 ? sampleRows(page) : 0; }
+std::string hostSettingName(int page, int i) { return hostSettingCount(page) > i && i >= 0 ? kSampleRows[page][i] : std::string(); }
+std::string hostSettingValue(int page, int i) { return hostSettingCount(page) > i && i >= 0 ? std::to_string(g_sampleValue[page][i]) : std::string(); }
+void hostSettingChange(int page, int i, int direction) {
+    if (hostSettingCount(page) > i && i >= 0) g_sampleValue[page][i] += direction == 0 ? 1 : direction;
+}
 bool hostSettingCapturing() { return false; }
 void hostSettingsClosed() {}
 }
@@ -154,6 +170,7 @@ int main(int argc, char** argv) {
         else if (a == "--font-metrics") fontsPath = next(); // for the oracle's Font
         else if (a == "--pointer") portrait = next() == "portrait"; // port.json oracle.pointer
         else if (a == "--options-menu") optionsMenu = true; // the desktop configuration: OPTIONS entry and desktopFixes
+        else if (a == "--sample-settings") g_samplePages = true; // stand-in settings pages for the options screen
         else { std::fprintf(stderr, "unknown option %s\n", a.c_str()); return 2; }
     }
     if (!g_saveIn.empty()) {

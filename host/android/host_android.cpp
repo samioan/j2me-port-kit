@@ -284,6 +284,27 @@ unsigned g_padAxes = 0;       // d-pad and triggers from axes
 long long g_tickCount = 0;
 
 bool portrait() { return g_screenH > g_screenW; }
+
+// A touch game (GAME_POINTER): the finger on the picture that is not on a touch control.
+int g_gamePointer = -1;
+int g_lastGameX = 0, g_lastGameY = 0;
+void gamePoint(float x, float y, int& gx, int& gy) {
+    gameapi::Frame f = gameapi::frame();
+    const int fw = f.width > 0 ? f.width : g_logicalWidth, fh = f.height > 0 ? f.height : kBaseH;
+    gx = std::clamp(static_cast<int>((x - g_picture.x) * fw / std::max(1.0f, g_picture.w)), 0, fw - 1);
+    gy = std::clamp(static_cast<int>((y - g_picture.y) * fh / std::max(1.0f, g_picture.h)), 0, fh - 1);
+}
+void gamePointer(char op, int x, int y) {
+#if GAME_POINTER
+    g_lastGameX = x;
+    g_lastGameY = y;
+    if (op == 'P') gameapi::pointerPressed(x, y);
+    else if (op == 'D') gameapi::pointerDragged(x, y);
+    else gameapi::pointerReleased(x, y);
+#else
+    (void)op, (void)x, (void)y;
+#endif
+}
 bool touchReserves() { return portrait() && g_settings.touchMode != TouchOff; }
 
 void relayout() {
@@ -777,17 +798,47 @@ int32_t onMotion(AInputEvent* e) {
     const int32_t kind = action & AMOTION_EVENT_ACTION_MASK;
     const std::size_t index = static_cast<std::size_t>((action & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK) >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT);
     switch (kind) {
-        case AMOTION_EVENT_ACTION_DOWN: case AMOTION_EVENT_ACTION_POINTER_DOWN:
-            g_touch->pointerDown(AMotionEvent_getPointerId(e, index), AMotionEvent_getX(e, index), AMotionEvent_getY(e, index));
+        case AMOTION_EVENT_ACTION_DOWN: case AMOTION_EVENT_ACTION_POINTER_DOWN: {
+            const int id = AMotionEvent_getPointerId(e, index);
+            const float x = AMotionEvent_getX(e, index), y = AMotionEvent_getY(e, index);
+            if (GAME_POINTER && g_gamePointer < 0 && g_picture.contains(x, y) && !g_touch->claims(x, y)) {
+                g_gamePointer = id;  // the phone's touch screen: one finger at a time
+                int gx, gy;
+                gamePoint(x, y, gx, gy);
+                gamePointer('P', gx, gy);
+                break;
+            }
+            g_touch->pointerDown(id, x, y);
             break;
+        }
         case AMOTION_EVENT_ACTION_MOVE:
-            for (std::size_t i = 0; i < AMotionEvent_getPointerCount(e); ++i)
-                g_touch->pointerMove(AMotionEvent_getPointerId(e, i), AMotionEvent_getX(e, i), AMotionEvent_getY(e, i));
+            for (std::size_t i = 0; i < AMotionEvent_getPointerCount(e); ++i) {
+                const int id = AMotionEvent_getPointerId(e, i);
+                if (id == g_gamePointer) {
+                    int gx, gy;
+                    gamePoint(AMotionEvent_getX(e, i), AMotionEvent_getY(e, i), gx, gy);
+                    gamePointer('D', gx, gy);
+                } else {
+                    g_touch->pointerMove(id, AMotionEvent_getX(e, i), AMotionEvent_getY(e, i));
+                }
+            }
             break;
-        case AMOTION_EVENT_ACTION_UP: case AMOTION_EVENT_ACTION_POINTER_UP:
-            g_touch->pointerUp(AMotionEvent_getPointerId(e, index));
+        case AMOTION_EVENT_ACTION_UP: case AMOTION_EVENT_ACTION_POINTER_UP: {
+            const int id = AMotionEvent_getPointerId(e, index);
+            if (id == g_gamePointer) {
+                int gx, gy;
+                gamePoint(AMotionEvent_getX(e, index), AMotionEvent_getY(e, index), gx, gy);
+                gamePointer('R', gx, gy);
+                g_gamePointer = -1;
+            } else {
+                g_touch->pointerUp(id);
+            }
             break;
-        case AMOTION_EVENT_ACTION_CANCEL: g_touch->cancelAll(); break;
+        }
+        case AMOTION_EVENT_ACTION_CANCEL:
+            g_touch->cancelAll();
+            if (g_gamePointer >= 0) { gamePointer('R', g_lastGameX, g_lastGameY); g_gamePointer = -1; }
+            break;
         default: break;
     }
     return 1;

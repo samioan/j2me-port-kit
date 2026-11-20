@@ -496,8 +496,16 @@ int oppositeCode(int code) {
         case gameapi::KeyRight: return gameapi::KeyLeft;
         case gameapi::KeyUp: return gameapi::KeyDown;
         case gameapi::KeyDown: return gameapi::KeyUp;
-        default: return 0;
+        default: break;
     }
+    // a game that steers with other keys (the digits 2, 4, 6, 8): its own bindings' pairs
+    const int ctx = gameapi::inputContext();
+    const int l = gameKeyFor(ActLeft, ctx), r = gameKeyFor(ActRight, ctx), u = gameKeyFor(ActUp, ctx), d = gameKeyFor(ActDown, ctx);
+    if (code == l) return r;
+    if (code == r) return l;
+    if (code == u) return d;
+    if (code == d) return u;
+    return 0;
 }
 
 void sendDown(int code, bool down) {
