@@ -245,6 +245,8 @@ def port_header(port) -> str:
     lines += ["", "// Runs a started Runnable of the game's (engine_sched's Config::run).",
               "inline void portRun(const Ref<Object>& r) {"]
     lines += [f"    if (jinstanceof<{n}>(r)) {{ jcast<Ref<{n}>>(r)->run(); return; }}" for n in runnables]
+    # a java.util.Timer's thread (jrt.h TimerThread), which runs the game's TimerTask
+    lines += ["    if (jinstanceof<TimerThread>(r)) { jcast<Ref<TimerThread>>(r)->run(); return; }"]
     lines += ["    (void)r;", "}"]
     lines += ["", "// port.json oracle.show_notify: call the canvas's showNotify after startApp, as the phone does",
               "// when setCurrent shows it (EngineOracle does the same).",
@@ -256,17 +258,23 @@ def port_header(port) -> str:
         # the glue's gameState(), the trace's third column on both sides
         state = None
         merged = port.analysis / "names.merged.map"
-        fields = {}
+        fields = {}  # "Class.field" (original) -> renamed field, static ints
         for line in (merged.read_text(encoding="utf-8").splitlines() if merged.exists() else []):
             p = line.split()
-            if len(p) == 3 and p[0] == "field" and p[1].startswith(o["canvas"] + ".") and p[1].endswith(":I"):
-                fields[p[1][len(o["canvas"]) + 1:-2]] = p[2]
+            if len(p) == 3 and p[0] == "field" and p[1].endswith(":I"):
+                fields[p[1][:-2]] = p[2]
         wanted = o.get("state") or []
+        owner = "PortCanvas"
         for name in (wanted.split("|") if isinstance(wanted, str) else wanted):
-            state = fields.get(name, name)
+            # "field" (the canvas's) or "Class.field" (another class's static int; original names)
+            cls, _, fld = name.rpartition(".")
+            cls = cls or o["canvas"]
+            state = fields.get(f"{cls}.{fld}", fld)
+            if cls != o["canvas"]:
+                owner = names.get(cls, cls)
             break
         lines += ["", "// port.json oracle.state: the game's state field (EngineOracle's trace column 3).",
-                  f"inline jint portState() {{ return {f'PortCanvas::{cpp_member(state, emitted, clashing)}' if state else '0'}; }}"]
+                  f"inline jint portState() {{ return {f'{owner}::{cpp_member(state, emitted, clashing)}' if state else '0'}; }}"]
     if o.get("classes"):
         canvas = names.get(o["canvas"], o["canvas"])
         lines += ["", "// The state fingerprint, in EngineOracle's order.",
@@ -289,6 +297,8 @@ def port_header(port) -> str:
                 lines.append("    if (canvas != nullptr) canvas->portDumpFields(sink);")
         for c in o["classes"]:
             lines.append(f"    {names.get(c, c)}::portDumpObjects(sink);")
+        if o.get("walk_canvas_objects"):
+            lines.append("    if (canvas != nullptr) canvas->portDumpFieldObjects(sink); // oracle.walk_canvas_objects")
         lines += ["}"]
     lines += ["", "} // namespace j2me", ""]
     return chr(10).join(lines)

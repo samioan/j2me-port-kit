@@ -54,8 +54,11 @@ public class OracleThread {
             else others.add(runnable);
             return;
         }
-        // the game thread is the canvas's own (others may be started before it)
-        if (target == null && runnable instanceof Canvas) {
+        // the game thread is the canvas's own (others may be started before it), the MIDlet's own
+        // (a MIDlet that implements Runnable), or a Timer's thread (OracleTimer.Loop) for a game run
+        // by java.util.Timer, as the native glue's isGameThread
+        if (target == null && (runnable instanceof Canvas || runnable instanceof javax.microedition.midlet.MIDlet
+                               || runnable instanceof OracleTimer.Loop)) {
             target = runnable;
             return;
         }
@@ -130,6 +133,7 @@ public class OracleThread {
 
     static void paintNow(Canvas c) {
         repaintPending = false;
+        graphics.oracleReset();
         try {
             c.oraclePaint(graphics);
         } catch (RuntimeException e) {

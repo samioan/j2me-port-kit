@@ -138,13 +138,17 @@ Describe the game in `port.json`'s `oracle` block (kit/oracle/EngineOracle.java 
 
 - `classes`: the fingerprint order (the generated `gen/game_port.h` follows it too).
 - `midlet`, `canvas`: found by `j2pk new`.
-- `state`: the canvas's static int state field (`j2pk outline CANVAS`; the switch in `paint`/`run`).
+- `state`: the canvas's static int state field (`j2pk outline CANVAS`; the switch in `paint`/`run`),
+  or `Class.field` for another class's static int (Postal Babes: `f.a`, the canvas only paints).
 - `threads`: `services` (each extra thread gets one slice per tick end; the default) or `hook`
   (extra threads only recorded; the game services them by hand in `tools/oracle/OracleHooks.java`
   and in `engine_glue.cpp`'s `Config::boundary`; use it when a thread blocks on a monitor:
   `Object.wait()` aborts in the runtime, N.O.V.A. Legacy's MIDlet thread waits for the frame's
-  `notifyAll` and is serviced at tick ends). The game thread is the canvas's Runnable, else the
-  first thread started.
+  `notifyAll` and is serviced at tick ends). The game thread is the canvas's Runnable, the MIDlet's
+  own (a MIDlet that implements Runnable, Postal Babes) or a `java.util.Timer`'s thread (Tomb
+  Raider: a `TimerTask` runs the game every 100 ms), else (`hook`) the first thread started. A
+  Timer's thread sleeps the delay, then runs the task and sleeps to the next period on the game
+  clock, the same loop on both sides (`jrt.h` `TimerThread`, `oracle/OracleTimer.java`).
 - `pointer`: `direct` or `portrait` for touch games; `stop_on_destroy` if the game exits itself.
   `rotated` for a portrait phone whose game draws its landscape picture turned a quarter turn into
   the portrait screen (each draw at `(480 - y, x)`; AC III): `oracle.width/height` stay portrait,
@@ -156,6 +160,10 @@ Describe the game in `port.json`'s `oracle` block (kit/oracle/EngineOracle.java 
 - `ignore`: `Class.field` entries (original names; statics and the canvas's fields) hashed by array
   length only, for state the no-draw oracle cannot have: a buffer filled by `Image.getRGB` from an
   offscreen image the game draws into (Assassin's Creed doubles its 240x320 picture by hand).
+- `walk_canvas_objects` (true): also the fields of the game objects the canvas's fields hold (and
+  1-D arrays of them). Without it a game whose state lives in its MIDlet or another object reached
+  from the canvas (Tomb Raider: the MIDlet holds everything, the statics are a Random) compares
+  almost nothing; with it Tomb Raider's first run found a charset difference at tick 377.
 
 `tools/scenarios.py`: `SYS_PROPS` (platform, manifest values, screen) and `scenario(seed, ticks)`,
 a boot sequence to gameplay plus seeded key mashing (`kit/j2pk/script.py`). Optional
@@ -188,6 +196,24 @@ Setup the oracle needs from the game, all in one place each:
 - `show_notify` (template default true): `showNotify` after `startApp` on both sides, as a phone
   does when `setCurrent` shows the canvas; games that start their thread there need it.
 - `state`: the glue's `gameState()` comes from it (`portState()` in gen/game_port.h).
+
+The same on both sides by construction (no per-game entry):
+- class initialization as in the JVM: each `clinit()` runs once, after its superclass, and a static
+  initializer statement that touches another game class (static field or call, `new`) initializes
+  it there first. A cycle (Asphalt 6: `g` reads `h.K`, `h` reads `g.au`) then runs as on the phone;
+  `portClinitAll` keeps `clinit_order` as the entry order.
+- a busy wait for another thread (an empty loop whose test only reads: `while (ar[0] != null) {}`,
+  waiting for paint) yields each iteration: J2Cpp emits `Thread::yield()` in it and the oracle
+  gives the class files the same (`kit/java/SpinYield.java`, listed in
+  `<id>/analysis/logs/oracle-spin-waits.txt`). A run that ends behaves as before; one that would
+  spin forever lets the paint run.
+- every paint starts untranslated with the whole screen as the clip (a clip left by the last paint
+  made Gangstar Rio cull sprites only in the oracle).
+- `new String(byte[])` and `getBytes()` without an encoding are ISO-8859-1 (the oracle JVM runs
+  with `-Dfile.encoding=ISO-8859-1`, as the runtime decodes).
+- the JAR's `/META-INF/MANIFEST.MF` is a resource (a game may read its own properties there).
+- J2Cpp translates `finally` (a scope guard, `jfinally`; not with return/break/continue inside it)
+  and `this(...)` constructor chaining (a delegating constructor that skips the field initializers).
 
 Exit: `j2pk oracle` identical on all scenarios, gameplay states visited.
 

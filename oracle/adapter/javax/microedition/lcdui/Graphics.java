@@ -5,7 +5,11 @@ public class Graphics {
     public static final int HCENTER = 1, VCENTER = 2, LEFT = 4, RIGHT = 8, TOP = 16, BOTTOM = 32, BASELINE = 64, SOLID = 0, DOTTED = 1;
     int cx, cy, cw, ch, tx, ty, color, stroke;
     Font font = Font.getDefaultFont();
-    public Graphics(int w, int h) { cw = w; ch = h; }
+    final int width, height;
+    public Graphics(int w, int h) { width = w; height = h; cw = w; ch = h; }
+    /** Each paint starts untranslated with the whole screen as the clip, as on the phone and in the
+     *  native scheduler (engine_sched.cpp paintNow). */
+    public void oracleReset() { tx = ty = 0; setClip(0, 0, width, height); }
     public void setColor(int rgb) { color = rgb & 0xffffff; }
     public void setColor(int r, int g, int b) { setColor(((r & 255) << 16) | ((g & 255) << 8) | (b & 255)); }
     public void setGrayScale(int v) { setColor(v, v, v); }

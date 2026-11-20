@@ -26,7 +26,11 @@ import java.util.Map;
  *   oracle.object_classes  further game classes, counted only when objects are walked (e.g. the MIDlet)
  *   oracle.midlet          the MIDlet class; oracle.canvas the game canvas (a MIDlet static, else what
  *                          startApp set current)
- *   oracle.state           the canvas's static int state field, alternatives separated by '|'
+ *   oracle.state           the canvas's static int state field, alternatives separated by '|'; or
+ *                          Class.field for a static int of another class (original names)
+ *   oracle.walk_canvas_objects  true: also the fields of game objects the canvas's fields hold (and
+ *                          1-D arrays of them), for a game whose state lives in its MIDlet or another
+ *                          object reached from the canvas rather than in statics
  *   oracle.pointer         "" (keys only), "direct" or "portrait" (touches arrive as (height - y, x),
  *                          the way the native glue sends them to a portrait phone game), or "rotated"
  *                          (a portrait screen showing a landscape picture turned a quarter turn: the
@@ -194,6 +198,26 @@ public final class EngineOracle {
         }
     }
 
+    /** Game objects held in the canvas's fields (and 1-D arrays of them), as J2Cpp's portDumpFieldObjects. */
+    static void putFieldObjects(Object owner, List<Field> ownerFields) throws Exception {
+        for (Field f : ownerFields) {
+            Object v = f.get(owner);
+            if (v == null) continue;
+            String label = f.getDeclaringClass().getName() + "." + f.getName();
+            if (gameClass(f.getType())) {
+                prefix = label + ".";
+                putObject(v);
+            } else if (f.getType().isArray() && gameClass(f.getType().getComponentType())) {
+                Object[] a = (Object[]) v;
+                for (int i = 0; i < a.length; i++) {
+                    if (a[i] == null) continue;
+                    prefix = label + "[" + i + "].";
+                    putObject(a[i]);
+                }
+            }
+        }
+    }
+
     static Field field(Class<?> c, String name) throws Exception {
         Field f = c.getDeclaredField(name);
         f.setAccessible(true);
@@ -301,9 +325,17 @@ public final class EngineOracle {
         thread.start();
 
         Field state = null;
-        for (String name : System.getProperty("oracle.state", "").split("\\|"))
-            for (Field f : fields(game, true)) if (f.getName().equals(name) && f.getType() == int.class) state = f;
+        for (String name : System.getProperty("oracle.state", "").split("\\|")) {
+            // "field" (the canvas's) or "Class.field": a static int (original names)
+            Class<?> owner = game;
+            if (name.contains(".")) {
+                owner = Class.forName(n(name.substring(0, name.indexOf('.'))), true, boot);
+                name = name.substring(name.indexOf('.') + 1);
+            }
+            for (Field f : fields(owner, true)) if (f.getName().equals(name) && f.getType() == int.class) state = f;
+        }
         // the canvas's instance fields, inherited game-class fields first (as J2Cpp's portDumpFields)
+        boolean walkCanvas = Boolean.getBoolean("oracle.walk_canvas_objects");
         List<Field> gameFields = new ArrayList<>();
         List<Class<?>> canvasChain = new ArrayList<>();
         for (Class<?> k = game; k == game || gameClass(k); k = k.getSuperclass()) canvasChain.add(0, k);
@@ -346,6 +378,7 @@ public final class EngineOracle {
                     if (c == game) for (Field x : gameFields) put(x, canvas);
                 }
                 for (Class<?> c : all) putObjects(c);
+                if (walkCanvas) putFieldObjects(canvas, gameFields);
                 if (dump) { lines.close(); lines = null; }
                 trace.println(t + " " + Long.toUnsignedString(hash) + " " + (state == null ? 0 : state.getInt(null)));
                 if (done[0] || (stopOnDestroy && javax.microedition.midlet.MIDlet.destroyed)) break;

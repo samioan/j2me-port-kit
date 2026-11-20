@@ -149,6 +149,18 @@ every PoP port since (Sands of Time's module loop counter, `pop-sot-remastered@e
 - **First fixed:** Assassin's Creed II `d.d` (the player's horizontal speed) and Assassin's Creed III
   `s.ao` (`tools/fixes.py` in both repos).
 
+## 12. A forward reference to a constant of the same class
+
+- **Symptom:** the oracle differs at tick 0 in one static: `o.d` is 63 in the original, 168 in the
+  port.
+- **Bytecode:** `<clinit>` reads `getstatic i` before it assigns `i` (the class file has no
+  ConstantValue attributes, so `i` is still 0 there): `d = i + 63` is 63. The source declares
+  `int d = o.i + 63;` above `int i = 105;`, a constant expression javac and J2Cpp fold to 168.
+- **Detect:** a static initializer that names a later static of its own class qualified (`o.i`):
+  the oracle's tick 0, or a scan of `<id>/src` for `C.x` before `x`'s declaration.
+- **Fix:** `PATCHES`: the value the bytecode computes (`int d = 63;`).
+- **First fixed:** Asphalt 6 `o.d` (`asphalt6-remastered` `tools/fixes.py`).
+
 ## Also: overloads chosen differently
 
 A byte or short argument makes Java pick another overload than the bytecode's `invokevirtual`

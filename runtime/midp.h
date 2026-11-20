@@ -143,13 +143,14 @@ jint nokiaTransform(jint manipulation);
 int hostCanvasWidth();
 int hostCanvasHeight();
 
+struct Displayable;
 struct Display : Object {
     static Ref<Display> getDisplay(const Ref<Object>&) { return jnew<Display>(); }
     // The last Displayable set current, for the glue (the canvas a pending repaint paints). The game's
     // getCurrent() still returns null, as every port has always had it.
     static inline Ref<Object> shown{};
     void setCurrent(const Ref<Object>& d) { shown = d; }
-    Ref<Object> getCurrent() { return nullptr; }
+    Ref<Displayable> getCurrent() { return nullptr; }
     jboolean vibrate(jint) { return false; }
     jboolean flashBacklight(jint) { return false; }
     void callSerially(const Ref<Object>&) {}
@@ -272,6 +273,11 @@ struct Player : Object {
     jlong getDuration() { return -1; }
     Ref<Control> getControl(const Ref<String>& name);
     void addPlayerListener(const Ref<Object>&) {}
+    void removePlayerListener(const Ref<Object>&) {}
+};
+struct MediaException : Exception {
+    MediaException() { kind = "javax.microedition.media.MediaException"; }
+    explicit MediaException(const Ref<String>& m) : Exception(m) { kind = "javax.microedition.media.MediaException"; }
 };
 struct Manager {
     static Ref<Player> createPlayer(const Ref<InputStream>& stream, const Ref<String>& type);

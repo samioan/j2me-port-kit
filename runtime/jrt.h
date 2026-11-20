@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <initializer_list>
 #include <string>
 #include <type_traits>
@@ -332,6 +333,7 @@ struct StringBuffer : Object {
     Ref<StringBuffer> append(jchar v);
     Ref<StringBuffer> append(jboolean v);
     Ref<StringBuffer> append(const Arr<jchar>& v);
+    Ref<StringBuffer> append(const Arr<jchar>& v, jint offset, jint len);
     // append(Object): its toString(), "null" for null
     template<class T, std::enable_if_t<!std::is_same_v<T, String>, int> = 0>
     Ref<StringBuffer> append(const Ref<T>& v) { return append(jstr(v)); }
@@ -343,6 +345,7 @@ struct StringBuffer : Object {
     void setLength(jint n);
     jint length() { return static_cast<jint>(s.size()); }
     jchar charAt(jint i);
+    void getChars(jint srcBegin, jint srcEnd, const Arr<jchar>& dst, jint dstBegin);
     Ref<String> toString() override;
 };
 
@@ -366,6 +369,10 @@ struct RuntimeException : Exception {
 struct IOException : Exception {
     IOException() { kind = "java.io.IOException"; }
     explicit IOException(const Ref<String>& m) : Exception(m) { kind = "java.io.IOException"; }
+};
+struct EOFException : IOException {
+    EOFException() { kind = "java.io.EOFException"; }
+    explicit EOFException(const Ref<String>& m) : IOException(m) { kind = "java.io.EOFException"; }
 };
 
 struct IllegalArgumentException : RuntimeException {
@@ -416,6 +423,26 @@ struct JavaThrow {
 template<class T> inline Ref<T> jcaught(JavaThrow& t) { return Ref<T>(static_cast<T*>(t.ex.get())); }
 [[noreturn]] void throwJava(const char* kind, const std::string& message);
 
+// A Java finally block (J2Cpp: `auto _finN = jfinally([&] { ... });` before the try): runs when the
+// scope ends, by return, break, the end of the catch, or an exception passing through, after a
+// returned value is evaluated, as Java does. J2Cpp refuses finalizers with return, break or continue.
+// An exception out of the finalizer replaces the pending one in Java; C++ cannot, so that aborts.
+template<class F> struct Finally {
+    F f;
+    int pending = std::uncaught_exceptions();
+    explicit Finally(F fn) : f(std::move(fn)) {}
+    Finally(const Finally&) = delete;
+    Finally& operator=(const Finally&) = delete;
+    ~Finally() noexcept(false) {
+        if (std::uncaught_exceptions() == pending) { f(); return; }
+        try { f(); } catch (...) {
+            std::fprintf(stderr, "an exception left a finally block while another was pending\n");
+            std::abort();
+        }
+    }
+};
+template<class F> inline Finally<F> jfinally(F f) { return Finally<F>(std::move(f)); }
+
 struct Integer : Object {
     jint value;
     explicit Integer(jint v) : value(v) {}
@@ -433,6 +460,16 @@ struct Integer : Object {
         std::snprintf(buf, sizeof buf, "%x", static_cast<unsigned>(v));
         return jstr(std::string(buf));
     }
+};
+
+struct Long : Object {
+    jlong value;
+    explicit Long(jlong v) : value(v) {}
+    jlong longValue() { return value; }
+    jint hashCode() override { return static_cast<jint>(value ^ static_cast<jlong>(static_cast<std::uint64_t>(value) >> 32)); }
+    Ref<String> toString() override { return jstr(value); }
+    static jlong parseLong(const Ref<String>& s);
+    static Ref<String> toString(jlong v) { return jstr(v); }
 };
 
 struct Math {
@@ -538,6 +575,35 @@ struct Thread : Object {
     static inline void (*yieldHook)() = nullptr;
 };
 
+// java.util.TimerTask and java.util.Timer. A Timer's thread is an ordinary started thread (Thread's
+// startHook; the scheduler's first thread is the game fiber): it sleeps the delay, then runs the task
+// and sleeps until the next period, on the game clock. kit/oracle/adapter/oracle/OracleTimer.java
+// runs the original class files the same way.
+struct TimerTask : Object {
+    bool cancelled = false;
+    jlong scheduled = 0;
+    virtual void run() = 0;
+    jboolean cancel() { bool was = !cancelled; cancelled = true; return was; }
+    jlong scheduledExecutionTime() { return scheduled; }
+};
+struct Timer : Object {
+    bool cancelled = false;
+    void schedule(const Ref<TimerTask>& task, jlong delay) { start(task, delay, 0, false); }
+    void schedule(const Ref<TimerTask>& task, jlong delay, jlong period) { start(task, delay, period, false); }
+    void scheduleAtFixedRate(const Ref<TimerTask>& task, jlong delay, jlong period) { start(task, delay, period, true); }
+    void cancel() { cancelled = true; }
+    void start(const Ref<TimerTask>& task, jlong delay, jlong period, bool fixedRate);
+};
+struct TimerThread : Object {
+    Ref<Timer> timer;  // the thread keeps its Timer (cancel()); the Timer does not keep its threads
+    Ref<TimerTask> task;
+    jlong delay, period;
+    bool fixedRate;
+    TimerThread(const Ref<Timer>& tm, const Ref<TimerTask>& t, jlong d, jlong p, bool rate)
+        : timer(tm), task(t), delay(d), period(p), fixedRate(rate) {}
+    void run();
+};
+
 // ---------------------------------------------------------------- java.util
 
 struct Random : Object {
@@ -636,6 +702,48 @@ struct DataInputStream : InputStream {
     Ref<String> readUTF();
     void readFully(Arr<jbyte> out);
     void readFully(Arr<jbyte> out, jint offset, jint length);
+};
+
+struct OutputStream : Object {
+    virtual void write(jint b) = 0;
+    virtual void write(Arr<jbyte> buffer, jint offset, jint length);
+    void write(Arr<jbyte> buffer) { write(buffer, 0, buffer.length()); }
+    virtual void flush() {}
+    virtual void close() {}
+};
+
+struct ByteArrayOutputStream : OutputStream {
+    std::vector<jbyte> buf;
+    ByteArrayOutputStream() = default;
+    explicit ByteArrayOutputStream(jint size);
+    using OutputStream::write;
+    void write(jint b) override { buf.push_back(static_cast<jbyte>(b)); }
+    void write(Arr<jbyte> buffer, jint offset, jint length) override;
+    Arr<jbyte> toByteArray();
+    jint size() { return static_cast<jint>(buf.size()); }
+    void reset() { buf.clear(); }
+    Ref<String> toString() override;
+};
+
+// java.io.DataOutputStream: big-endian values and Java's modified UTF-8, as DataInputStream reads them.
+struct DataOutputStream : OutputStream {
+    Ref<OutputStream> out;
+    jint written = 0;
+    explicit DataOutputStream(const Ref<OutputStream>& o) : out(o) {}
+    using OutputStream::write;
+    void write(jint b) override { out->write(b); ++written; }
+    void write(Arr<jbyte> buffer, jint offset, jint length) override { out->write(buffer, offset, length); written += length; }
+    void flush() override { out->flush(); }
+    void close() override { out->close(); }
+    void writeBoolean(jboolean v) { write(v ? 1 : 0); }
+    void writeByte(jint v) { write(v); }
+    void writeShort(jint v) { write((v >> 8) & 0xff); write(v & 0xff); }
+    void writeChar(jint v) { writeShort(v); }
+    void writeInt(jint v);
+    void writeLong(jlong v);
+    void writeChars(const Ref<String>& s);
+    void writeUTF(const Ref<String>& s);
+    jint size() { return written; }
 };
 
 struct Class : Object {

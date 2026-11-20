@@ -51,7 +51,20 @@ def reference_props(port, props: dict) -> dict:
     canvas = port.oracle.get("canvas", "")
     out = dict(props)
     if "oracle.state" in out:
-        out["oracle.state"] = "|".join(fields.get(f"{canvas}.{n}", n) for n in out["oracle.state"].split("|"))
+        # "field" (the canvas's) or "Class.field", a static int: same-named fields of other types
+        # (obfuscators reuse names) have other renames, so look the int up by its descriptor
+        typed = {}
+        path = port.analysis / "names.merged.map"
+        for line in (path.read_text(encoding="utf-8").splitlines() if path.exists() else []):
+            q = line.split()
+            if len(q) == 3 and q[0] == "field" and q[1].endswith(":I"):
+                typed[q[1][:-2]] = q[2]
+        states = []
+        for n in out["oracle.state"].split("|"):
+            cls, _, fld = n.rpartition(".")
+            renamed = typed.get(f"{cls or canvas}.{fld}", fld)
+            states.append(f"{cls}.{renamed}" if cls else renamed)
+        out["oracle.state"] = "|".join(states)
     if out.get("oracle.ignore"):
         out["oracle.ignore"] = ",".join(e.split(".", 1)[0] + "." + fields.get(e, e.split(".", 1)[1])
                                         for e in out["oracle.ignore"].split(","))
@@ -152,6 +165,10 @@ def main(port, argv) -> int:
                     out.write_bytes(oracle.rewrite_system(f.read_bytes()))
                 elif f.is_file() and src_dir == port.extracted and "META-INF" not in f.parts:
                     (data / f.name).write_bytes(f.read_bytes())
+        oracle.copy_manifest(port.extracted, data)
+        # busy waits yield in both, as in the oracle and the translation (kit/java/SpinYield.java)
+        for dest in (ref, orig):
+            oracle.spin_yield(java, tool, dest, port.logs / f"bisect-spin-waits-{dest.name}.txt")
         props = {**oracle.oracle_props(port.oracle), **sc.SYS_PROPS}
         if port.checker.exists():
             fonts = t / "fonts.txt"
@@ -172,7 +189,7 @@ def main(port, argv) -> int:
             classes, spec = runs[label]
             boot = sep.join([str(adapter), str(tool), str(classes)])
             run_props = ref_props if label == "reference" else props
-            return ["-Djava.awt.headless=true", *[f"-D{k}={v}" for k, v in run_props.items()], f"-Doracle.names={spec}",
+            return ["-Djava.awt.headless=true", *oracle.JVM_CHARSET, *[f"-D{k}={v}" for k, v in run_props.items()], f"-Doracle.names={spec}",
                     f"-Xbootclasspath/a:{boot}", f"--patch-module=java.base={data}"]
 
         def oracle_args(label, trace):

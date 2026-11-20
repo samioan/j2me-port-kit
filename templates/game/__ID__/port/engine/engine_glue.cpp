@@ -50,7 +50,11 @@ void start(std::int64_t randomSeed, bool) {
     config.threads = sched::Threads::Services;
     config.canvas = [] { return static_cast<Canvas*>(canvas()); };
     config.run = portRun;
-    config.isGameThread = [](const Ref<Object>& r) { return jinstanceof<PortCanvas>(r); };
+    // the canvas's Runnable, the MIDlet's own (a MIDlet that implements Runnable), or a java.util.Timer's
+    // thread (OracleThread.start does the same)
+    config.isGameThread = [](const Ref<Object>& r) {
+        return jinstanceof<PortCanvas>(r) || jinstanceof<PortMidlet>(r) || jinstanceof<TimerThread>(r);
+    };
     config.recordPaint = [] { return inGameplay(); };
     sched::install(config);
     sched::setInterpolation(g_options.interpolation);

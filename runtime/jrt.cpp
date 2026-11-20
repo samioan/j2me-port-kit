@@ -244,6 +244,13 @@ Ref<StringBuffer> StringBuffer::append(const Arr<jchar>& v) {
     s.append(reinterpret_cast<const char16_t*>(v.p->data), static_cast<std::size_t>(v.length()));
     return Ref<StringBuffer>(this);
 }
+Ref<StringBuffer> StringBuffer::append(const Arr<jchar>& v, jint offset, jint len) {
+    if (!v.p) throwJava("java.lang.NullPointerException", "");
+    if (offset < 0 || len < 0 || offset > v.length() - len)
+        throwJava("java.lang.ArrayIndexOutOfBoundsException", std::to_string(offset < 0 ? offset : offset + len));
+    s.append(reinterpret_cast<const char16_t*>(v.p->data) + offset, static_cast<std::size_t>(len));
+    return Ref<StringBuffer>(this);
+}
 Ref<StringBuffer> StringBuffer::insert(jint at, const Ref<String>& v) {
     if (at < 0 || at > length()) throwJava("java.lang.StringIndexOutOfBoundsException", std::to_string(at));
     s.insert(static_cast<std::size_t>(at), v.p ? v.get()->s : std::u16string(u"null"));
@@ -266,6 +273,14 @@ void StringBuffer::setLength(jint n) { s.resize(static_cast<std::size_t>(n < 0 ?
 jchar StringBuffer::charAt(jint i) {
     if (i < 0 || i >= length()) throwJava("java.lang.StringIndexOutOfBoundsException", std::to_string(i));
     return s[static_cast<std::size_t>(i)];
+}
+void StringBuffer::getChars(jint srcBegin, jint srcEnd, const Arr<jchar>& dst, jint dstBegin) {
+    if (srcBegin < 0 || srcBegin > srcEnd || srcEnd > length())
+        throwJava("java.lang.StringIndexOutOfBoundsException", std::to_string(srcBegin < 0 ? srcBegin : srcEnd));
+    if (!dst.p) throwJava("java.lang.NullPointerException", "");
+    if (dstBegin < 0 || dstBegin > dst.length() - (srcEnd - srcBegin))
+        throwJava("java.lang.ArrayIndexOutOfBoundsException", std::to_string(dstBegin));
+    for (jint i = srcBegin; i < srcEnd; ++i) dst.p->data[dstBegin + i - srcBegin] = s[static_cast<std::size_t>(i)];
 }
 Ref<String> StringBuffer::toString() { return jnew<String>(s); }
 
@@ -298,6 +313,24 @@ jint Integer::parseInt(const Ref<String>& s) {
     if (negative) v = -v;
     if (v > 2147483647LL) throwJava("java.lang.NumberFormatException", jutf8(s));
     return static_cast<jint>(v);
+}
+jlong Long::parseLong(const Ref<String>& s) {
+    if (!s.p || s.get()->s.empty()) throwJava("java.lang.NumberFormatException", "");
+    const std::u16string& t = s.get()->s;
+    std::size_t i = 0;
+    bool negative = false;
+    if (t[0] == u'-') { negative = true; i = 1; }
+    if (i >= t.size()) throwJava("java.lang.NumberFormatException", jutf8(s));
+    // accumulate as a negative value: Long.MIN_VALUE has no positive counterpart
+    std::uint64_t limit = negative ? 9223372036854775808ULL : 9223372036854775807ULL;
+    std::uint64_t v = 0;
+    for (; i < t.size(); ++i) {
+        if (t[i] < u'0' || t[i] > u'9') throwJava("java.lang.NumberFormatException", jutf8(s));
+        std::uint64_t d = static_cast<std::uint64_t>(t[i] - u'0');
+        if (v > (limit - d) / 10) throwJava("java.lang.NumberFormatException", jutf8(s));
+        v = v * 10 + d;
+    }
+    return negative ? static_cast<jlong>(0ULL - v) : static_cast<jlong>(v);
 }
 
 Ref<PrintStream> System::out = jnew<PrintStream>();
@@ -426,7 +459,7 @@ jlong ByteArrayInputStream::skip(jlong n) {
 }
 jint DataInputStream::need() {
     jint b = in->read();
-    if (b < 0) throw JavaThrow(([] { Ref<IOException> e = jnew<IOException>(jstr(u"EOF")); e->kind = "java.io.EOFException"; return e; })());
+    if (b < 0) throw JavaThrow(jnew<EOFException>(jstr(u"EOF")));
     return b;
 }
 jshort DataInputStream::readShort() { jint a = need(); jint b = need(); return static_cast<jshort>((a << 8) | b); }
@@ -459,6 +492,94 @@ Ref<String> DataInputStream::readUTF() {
         else throwJava("java.io.UTFDataFormatException", "");
     }
     return jnew<String>(std::move(s));
+}
+
+// ---------------------------------------------------------------- java.util.Timer
+
+void Timer::start(const Ref<TimerTask>& task, jlong delay, jlong period, bool fixedRate) {
+    if (!task.p) throwNullPointer();
+    if (cancelled) throwJava("java.lang.IllegalStateException", "Timer already cancelled.");
+    if (delay < 0) throwJava("java.lang.IllegalArgumentException", "Negative delay.");
+    if (period < 0) throwJava("java.lang.IllegalArgumentException", "Non-positive period.");
+    if (Thread::startHook) Thread::startHook(jnew<TimerThread>(Ref<Timer>(this), task, delay, period, fixedRate));
+}
+// OracleTimer.Loop.run is the same loop over the original class files.
+void TimerThread::run() {
+    if (delay > 0) Thread::sleep(delay);
+    jlong scheduled = System::currentTimeMillis();
+    while (!timer->cancelled && !task->cancelled) {
+        jlong start = System::currentTimeMillis();
+        task->scheduled = scheduled;
+        task->run();
+        if (period == 0) {  // one-shot
+            task->cancelled = true;
+            return;
+        }
+        // fixed delay: the next run a period after this one started; fixed rate: after the last scheduled
+        scheduled = fixedRate ? scheduled + period : start + period;
+        jlong wait = scheduled - System::currentTimeMillis();
+        if (wait > 0) Thread::sleep(wait);
+        else Thread::yield();
+    }
+}
+
+void OutputStream::write(Arr<jbyte> buffer, jint offset, jint length) {
+    if (!buffer.p) throwNullPointer();
+    if (offset < 0 || length < 0 || length > buffer.length() - offset) throwIndex(offset, buffer.length());
+    for (jint i = 0; i < length; ++i) write(buffer.p->data[offset + i]);
+}
+ByteArrayOutputStream::ByteArrayOutputStream(jint size) {
+    if (size < 0) throwJava("java.lang.IllegalArgumentException", "Negative initial size: " + std::to_string(size));
+    buf.reserve(static_cast<std::size_t>(size));
+}
+void ByteArrayOutputStream::write(Arr<jbyte> buffer, jint offset, jint length) {
+    if (!buffer.p) throwNullPointer();
+    if (offset < 0 || length < 0 || length > buffer.length() - offset) throwIndex(offset, buffer.length());
+    buf.insert(buf.end(), buffer.p->data + offset, buffer.p->data + offset + length);
+}
+Arr<jbyte> ByteArrayOutputStream::toByteArray() {
+    Arr<jbyte> a = Arr<jbyte>::make(size());
+    if (!buf.empty()) std::memcpy(a.p->data, buf.data(), buf.size());
+    return a;
+}
+// the platform encoding, as String(byte[]) decodes: ISO-8859-1
+Ref<String> ByteArrayOutputStream::toString() {
+    std::u16string s;
+    for (jbyte b : buf) s.push_back(static_cast<char16_t>(b & 0xff));
+    return jnew<String>(std::move(s));
+}
+void DataOutputStream::writeInt(jint v) {
+    std::uint32_t u = static_cast<std::uint32_t>(v);
+    write(static_cast<jint>((u >> 24) & 0xff)); write(static_cast<jint>((u >> 16) & 0xff));
+    write(static_cast<jint>((u >> 8) & 0xff)); write(static_cast<jint>(u & 0xff));
+}
+void DataOutputStream::writeLong(jlong v) {
+    std::uint64_t u = static_cast<std::uint64_t>(v);
+    writeInt(static_cast<jint>(static_cast<std::uint32_t>(u >> 32)));
+    writeInt(static_cast<jint>(static_cast<std::uint32_t>(u)));
+}
+void DataOutputStream::writeChars(const Ref<String>& s) {
+    if (!s.p) throwNullPointer();
+    for (char16_t c : s.get()->s) writeChar(c);
+}
+// modified UTF-8: U+0000 as two bytes, every UTF-16 unit on its own (surrogates as three bytes each)
+void DataOutputStream::writeUTF(const Ref<String>& s) {
+    if (!s.p) throwNullPointer();
+    std::vector<std::uint8_t> bytes;
+    for (char16_t c : s.get()->s) {
+        if (c >= 0x01 && c <= 0x7f) bytes.push_back(static_cast<std::uint8_t>(c));
+        else if (c <= 0x7ff) {
+            bytes.push_back(static_cast<std::uint8_t>(0xc0 | ((c >> 6) & 0x1f)));
+            bytes.push_back(static_cast<std::uint8_t>(0x80 | (c & 0x3f)));
+        } else {
+            bytes.push_back(static_cast<std::uint8_t>(0xe0 | ((c >> 12) & 0x0f)));
+            bytes.push_back(static_cast<std::uint8_t>(0x80 | ((c >> 6) & 0x3f)));
+            bytes.push_back(static_cast<std::uint8_t>(0x80 | (c & 0x3f)));
+        }
+    }
+    if (bytes.size() > 65535) throwJava("java.io.UTFDataFormatException", "encoded string too long: " + std::to_string(bytes.size()) + " bytes");
+    writeShort(static_cast<jint>(bytes.size()));
+    for (std::uint8_t b : bytes) write(b);
 }
 
 Ref<InputStream> Class::getResourceAsStream(const Ref<String>& name) {

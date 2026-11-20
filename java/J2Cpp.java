@@ -323,9 +323,11 @@ public final class J2Cpp {
             }
             if (!hasCtor) h.append("   ").append(c.name).append("();\n");
             h.append("   static void clinit();\n");
+            h.append("   static inline int clinitState_ = 0; // 0 not started, 1 running, 2 done (the JVM's)\n");
             h.append("   static void portDumpStatics(StateSink& sink);\n");
             h.append("   static void portDumpObjects(StateSink& sink);\n");
             h.append("   virtual void portDumpFields(StateSink& sink);\n");
+            h.append("   virtual void portDumpFieldObjects(StateSink& sink);\n");
             h.append("};\n\n");
         }
         h.append("} // namespace j2me\n");
@@ -352,19 +354,38 @@ public final class J2Cpp {
         line("namespace j2me {");
         line("");
         List<JCVariableDecl> instanceInits = new ArrayList<>();
-        // static initialization, in textual order
+        // static initialization, in textual order, with the JVM's class initialization: once, the
+        // superclass first, and another game class initialized at the statement that first touches
+        // it (a static field, a static call, new), so a cycle runs as on the phone: `g` reads h.K, h's
+        // initializer runs there and sees the g statics already set (portClinitAll calls each class
+        // in clinit_order; a class already initialized returns at once).
         line("void " + c.name + "::clinit() {");
         indent++;
+        line("if (clinitState_ != 0) return;");
+        line("clinitState_ = 1;");
+        Type superType = c.sym.getSuperclass();
+        if (superType != null && generated(superType.tsym)) line(className(superType.tsym) + "::clinit();");
         for (JCTree d : c.defs) {
             if (d instanceof JCVariableDecl) {
                 JCVariableDecl v = (JCVariableDecl) d;
                 if (v.init == null) continue;
-                if (v.sym.isStatic()) line(c.name + "::" + safe(v.name.toString()) + " = " + initExpr(v.init, v.sym.type) + ";");
+                if (v.sym.isStatic()) {
+                    initTriggers(c.sym, v.init);
+                    line(c.name + "::" + safe(v.name.toString()) + " = " + initExpr(v.init, v.sym.type) + ";");
+                }
                 else instanceInits.add(v);
             } else if (d instanceof JCBlock && (((JCBlock) d).flags & Flags.STATIC) != 0) {
-                stmt((JCBlock) d);
+                line("{");
+                indent++;
+                for (JCStatement st : ((JCBlock) d).stats) {
+                    initTriggers(c.sym, st);
+                    stmt(st);
+                }
+                indent--;
+                line("}");
             }
         }
+        line("clinitState_ = 2;");
         indent--;
         line("}");
         line("");
@@ -376,14 +397,21 @@ public final class J2Cpp {
             tmpCounter = 0;
             if (m.name.contentEquals("<init>")) {
                 hasCtor = true;
-                boolean chained = false;
+                boolean chained = false, delegates = false;
                 String init = "";
                 for (JCStatement s : m.body.stats) {
                     if (isSuperOrThisCall(s)) {
                         JCMethodInvocation call = (JCMethodInvocation) ((JCExpressionStatement) s).expr;
-                        if (TreeInfo.name(call.meth).contentEquals("this"))
-                            throw new IllegalStateException("this(...) constructor chaining is not supported");
                         chained = true;
+                        // this(args): a C++ delegating constructor. Java runs the instance field
+                        // initializers only in the constructor that calls super, so this one skips them.
+                        if (TreeInfo.name(call.meth).contentEquals("this")) {
+                            List<String> as = new ArrayList<>();
+                            for (JCExpression a : call.args) as.add(expr(a));
+                            init = " : " + c.name + "(" + String.join(", ", as) + ")";
+                            delegates = true;
+                            continue;
+                        }
                         // super(args): a base-class initializer (args can only use the parameters)
                         if (!call.args.isEmpty()) {
                             List<String> as = new ArrayList<>();
@@ -394,7 +422,7 @@ public final class J2Cpp {
                 }
                 line(c.name + "::" + c.name + "(" + params(m) + ")" + init + " {");
                 indent++;
-                for (JCVariableDecl v : instanceInits) line("this->" + safe(v.name.toString()) + " = " + initExpr(v.init, v.sym.type) + ";");
+                if (!delegates) for (JCVariableDecl v : instanceInits) line("this->" + safe(v.name.toString()) + " = " + initExpr(v.init, v.sym.type) + ";");
                 for (JCStatement s : m.body.stats) if (!isSuperOrThisCall(s)) stmt(s);
                 indent--;
                 line("}");
@@ -446,6 +474,28 @@ public final class J2Cpp {
             if (!v.sym.isStatic()) continue;
             Type t = v.sym.type;
             String f = c.name + "::" + safe(v.name.toString());
+            String label = c.name + "." + v.name;
+            if (t.getTag() == TypeTag.CLASS && generated(t.tsym)) {
+                line("if (" + f + " != nullptr) { sink.prefix = \"" + label + ".\"; " + f + "->portDumpFields(sink); }");
+            } else if (t.getTag() == TypeTag.ARRAY && ((Type.ArrayType) t).elemtype.getTag() == TypeTag.CLASS
+                    && generated(((Type.ArrayType) t).elemtype.tsym)) {
+                line("if (" + f + " != nullptr) for (jint i = 0; i < " + f + ".length(); ++i) if (" + f + "[i] != nullptr) { sink.prefix = \""
+                    + label + "[\" + std::to_string(i) + \"].\"; " + f + "[i]->portDumpFields(sink); }");
+            }
+        }
+        indent--;
+        line("}");
+        line("");
+        // Game objects held in this object's fields (port.json oracle.walk_canvas_objects, called on
+        // the canvas), inherited fields first; EngineOracle walks the same.
+        line("void " + c.name + "::portDumpFieldObjects(StateSink& sink) {");
+        indent++;
+        Type sup2 = c.sym.getSuperclass();
+        if (sup2 != null && generated(sup2.tsym)) line(className(sup2.tsym) + "::portDumpFieldObjects(sink);");
+        for (JCVariableDecl v : fieldsInOrder(c)) {
+            if (v.sym.isStatic()) continue;
+            Type t = v.sym.type;
+            String f = "this->" + safe(v.name.toString());
             String label = c.name + "." + v.name;
             if (t.getTag() == TypeTag.CLASS && generated(t.tsym)) {
                 line("if (" + f + " != nullptr) { sink.prefix = \"" + label + ".\"; " + f + "->portDumpFields(sink); }");
@@ -517,6 +567,10 @@ public final class J2Cpp {
                 indent--;
             }
             line("}");
+        } else if (s instanceof JCWhileLoop && spinWait(((JCWhileLoop) s).cond, ((JCWhileLoop) s).body)) {
+            spinLoop(((JCWhileLoop) s).cond);
+        } else if (s instanceof JCDoWhileLoop && spinWait(((JCDoWhileLoop) s).cond, ((JCDoWhileLoop) s).body)) {
+            spinLoop(((JCDoWhileLoop) s).cond);
         } else if (s instanceof JCWhileLoop) {
             loop("while (" + expr(((JCWhileLoop) s).cond) + ") {", ((JCWhileLoop) s).body, "}", null);
         } else if (s instanceof JCDoWhileLoop) {
@@ -576,7 +630,29 @@ public final class J2Cpp {
             line(c.label == null ? "continue;" : "goto cont_" + c.label + ";");
         } else if (s instanceof JCTry) {
             JCTry t = (JCTry) s;
-            if (t.finalizer != null || (t.resources != null && !t.resources.isEmpty())) throw new IllegalStateException("finally/resources unsupported");
+            if (t.resources != null && !t.resources.isEmpty()) throw new IllegalStateException("try-with-resources unsupported");
+            boolean fin = t.finalizer != null;
+            if (fin) {
+                // finally: a scope guard (jrt.h jfinally) around the try, so it runs on every way out
+                if (jumpsOut(t.finalizer)) throw new IllegalStateException("finally with return/break/continue unsupported");
+                line("{");
+                indent++;
+                line("auto " + tmp("fin") + " = jfinally([&] {");
+                indent++;
+                block(t.finalizer);
+                indent--;
+                line("});");
+                if (t.catchers.isEmpty()) {
+                    line("{");
+                    indent++;
+                    block(t.body);
+                    indent--;
+                    line("}");
+                    indent--;
+                    line("}");
+                    return;
+                }
+            }
             line("try {");
             indent++;
             block(t.body);
@@ -590,6 +666,10 @@ public final class J2Cpp {
                 indent--;
             }
             line("}");
+            if (fin) {
+                indent--;
+                line("}");
+            }
         } else if (s instanceof JCThrow) {
             line("throw JavaThrow(" + expr(((JCThrow) s).expr) + ");");
         } else if (s instanceof JCSynchronized) {
@@ -599,6 +679,86 @@ public final class J2Cpp {
         } else {
             throw new IllegalStateException("unsupported statement " + s.getClass() + ": " + s);
         }
+    }
+
+    /**
+     * A busy wait for another thread: a loop with an empty body whose condition only reads (no call,
+     * assignment, increment or allocation), `while (this.ar[0] != null) {}`. On the phone the paint or
+     * timer thread ends it; under the scheduler nothing else runs while it spins, so every iteration
+     * yields (Thread.yield: the clock advances and a pending repaint is painted). A run that ends
+     * behaves exactly as before; one that would spin forever now lets the other thread run.
+     * j2pk oracle gives the original class files the same yield (kit/java/SpinYield.java).
+     */
+    static boolean spinWait(JCExpression cond, JCStatement body) {
+        boolean empty = body instanceof JCSkip || (body instanceof JCBlock && ((JCBlock) body).stats.isEmpty());
+        if (!empty || cond == null) return false;
+        boolean[] pure = {true};
+        new TreeScanner() {
+            @Override public void visitApply(JCMethodInvocation t) { pure[0] = false; }
+            @Override public void visitAssign(JCAssign t) { pure[0] = false; }
+            @Override public void visitAssignop(JCAssignOp t) { pure[0] = false; }
+            @Override public void visitNewClass(JCNewClass t) { pure[0] = false; }
+            @Override public void visitNewArray(JCNewArray t) { pure[0] = false; }
+            @Override public void visitUnary(JCUnary t) {
+                switch (t.getTag()) {
+                    case PREINC: case PREDEC: case POSTINC: case POSTDEC: pure[0] = false; break;
+                    default: super.visitUnary(t);
+                }
+            }
+        }.scan(cond);
+        return pure[0];
+    }
+
+    void spinLoop(JCExpression cond) {
+        line("while (" + expr(cond) + ") {");
+        indent++;
+        line("Thread::yield(); // a busy wait for another thread (spinWait)");
+        indent--;
+        line("}");
+    }
+
+    /** `Y::clinit();` for each other game class the static initializer code `tree` touches (static
+     *  field, static method, new), in order of first appearance: the JVM initializes it there. */
+    void initTriggers(Symbol self, JCTree tree) {
+        java.util.LinkedHashSet<String> classes = new java.util.LinkedHashSet<>();
+        new TreeScanner() {
+            void touch(Symbol owner) {
+                if (owner != null && owner != self && generated(owner)) classes.add(className(owner));
+            }
+            @Override public void visitSelect(JCFieldAccess t) {
+                super.visitSelect(t);
+                if (t.sym != null && t.sym.isStatic() && (t.sym.kind == Kinds.Kind.VAR || t.sym.kind == Kinds.Kind.MTH)) touch(t.sym.owner);
+            }
+            @Override public void visitIdent(JCIdent t) {
+                if (t.sym != null && t.sym.isStatic() && (t.sym.kind == Kinds.Kind.VAR || t.sym.kind == Kinds.Kind.MTH)) touch(t.sym.owner);
+            }
+            @Override public void visitNewClass(JCNewClass t) {
+                super.visitNewClass(t);
+                if (t.type != null) touch(t.type.tsym);
+            }
+            @Override public void visitClassDef(JCClassDecl t) {}
+            @Override public void visitLambda(JCLambda t) {}
+        }.scan(tree);
+        for (String k : classes) line(k + "::clinit();");
+    }
+
+    /** A return, or a break/continue leaving the tree (one not inside a loop or switch of its own). */
+    static boolean jumpsOut(JCTree tree) {
+        boolean[] found = {false};
+        new TreeScanner() {
+            int loops = 0;
+            @Override public void visitReturn(JCReturn r) { found[0] = true; }
+            @Override public void visitBreak(JCBreak b) { if (loops == 0 || b.label != null) found[0] = true; }
+            @Override public void visitContinue(JCContinue c) { if (loops == 0 || c.label != null) found[0] = true; }
+            @Override public void visitForLoop(JCForLoop l) { loops++; super.visitForLoop(l); loops--; }
+            @Override public void visitForeachLoop(JCEnhancedForLoop l) { loops++; super.visitForeachLoop(l); loops--; }
+            @Override public void visitWhileLoop(JCWhileLoop l) { loops++; super.visitWhileLoop(l); loops--; }
+            @Override public void visitDoLoop(JCDoWhileLoop l) { loops++; super.visitDoLoop(l); loops--; }
+            @Override public void visitSwitch(JCSwitch sw) { loops++; super.visitSwitch(sw); loops--; }
+            @Override public void visitClassDef(JCClassDecl c) {}
+            @Override public void visitLambda(JCLambda l) {}
+        }.scan(tree);
+        return found[0];
     }
 
     void loop(String head, JCStatement body, String tail, String label) {

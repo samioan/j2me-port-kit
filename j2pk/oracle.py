@@ -44,7 +44,12 @@ SMOKE_SEED, SMOKE_TICKS = 1, 500  # j2pk oracle --smoke (scenarios.py may set SM
 
 REWRITE = {b"java/lang/System": b"oracle/OracleSyst", b"java/lang/Thread": b"oracle/OracleThread",
            b"Ljava/lang/Thread;": b"Loracle/OracleThread;", b"java/util/Random": b"oracle/OracleRandom",
-           b"Ljava/util/Random;": b"Loracle/OracleRandom;"}
+           b"Ljava/util/Random;": b"Loracle/OracleRandom;", b"java/util/Timer": b"oracle/OracleTimer",
+           b"Ljava/util/Timer;": b"Loracle/OracleTimer;", b"java/util/TimerTask": b"oracle/OracleTimerTask",
+           b"Ljava/util/TimerTask;": b"Loracle/OracleTimerTask;"}
+# inside method descriptors too (Timer.schedule(TimerTask, long, long)): only these, so the Thread and
+# Random rewrites stay exactly as they were
+DESC_REWRITE = {b"Ljava/util/TimerTask;": b"Loracle/OracleTimerTask;", b"Ljava/util/Timer;": b"Loracle/OracleTimer;"}
 
 
 def rewrite_system(data: bytes) -> bytes:
@@ -57,8 +62,12 @@ def rewrite_system(data: bytes) -> bytes:
         if tag == 1:
             n = struct.unpack(">H", data[pos + 1:pos + 3])[0]
             s = data[pos + 3:pos + 3 + n]
-            if s in REWRITE:
-                r = REWRITE[s]
+            r = REWRITE.get(s)
+            if r is None and s.startswith(b"(") and any(k in s for k in DESC_REWRITE):
+                r = s
+                for k, v in DESC_REWRITE.items():
+                    r = r.replace(k, v)
+            if r is not None:
                 out += bytes([1]) + struct.pack(">H", len(r)) + r
             else:
                 out += data[pos:pos + 3 + n]
@@ -85,6 +94,33 @@ def oracle_props(block: dict) -> dict:
     return out
 
 
+# new String(byte[]) and getBytes() without an encoding: ISO-8859-1, as the native runtime (jrt.cpp
+# String) and the handsets; the JVM's default is UTF-8 since JDK 18
+JVM_CHARSET = ["-Dfile.encoding=ISO-8859-1"]
+
+SPIN_SRC = KIT / "java" / "SpinYield.java"
+
+
+def copy_manifest(extracted: Path, data: Path) -> None:
+    """The JAR's /META-INF/MANIFEST.MF as a resource: a game may read its own manifest (Postal Babes
+    looks its properties up there), and the phone and the native host (the data folder) serve it."""
+    manifest = extracted / "META-INF" / "MANIFEST.MF"
+    if manifest.is_file():
+        (data / "META-INF").mkdir(exist_ok=True)
+        (data / "META-INF" / "MANIFEST.MF").write_bytes(manifest.read_bytes())
+
+
+def spin_yield(java: Path, tool: Path, classes: Path, log: Path) -> None:
+    """Busy waits in the original class files yield each iteration, as J2Cpp translates them
+    (kit/java/SpinYield.java, J2Cpp.spinWait). The changed loops are listed in `log`."""
+    sep = ";" if sys.platform == "win32" else ":"
+    cp = sep.join([*(str(j) for j in javatools.asm()), str(tool)])
+    out = subprocess.run([str(java), "-cp", cp, "SpinYield", str(classes), "oracle/OracleThread"],
+                         check=True, capture_output=True, text=True).stdout
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text(out, encoding="utf-8")
+
+
 def adapter_sources(port) -> list[str]:
     """The kit's MIDP adapter, with any same-path file from the game's tools/oracle/adapter instead."""
     kit, game = KIT / "oracle" / "adapter", port.tools / "oracle" / "adapter"
@@ -100,6 +136,9 @@ def compile_oracle(port, adapter: Path, tool: Path) -> None:
     subprocess.run([str(javac), "-nowarn", "-d", str(adapter), *adapter_sources(port)], check=True)
     tool_sources = [KIT / "oracle" / "EngineOracle.java", *sorted((port.tools / "oracle").glob("*.java"))]
     subprocess.run([str(javac), "-nowarn", "-cp", str(adapter), "-d", str(tool), *map(str, tool_sources)], check=True)
+    # the busy-wait pass over the class files (needs ASM, not the adapter)
+    asm = (";" if sys.platform == "win32" else ":").join(str(j) for j in javatools.asm())
+    subprocess.run([str(javac), "-nowarn", "-cp", asm, "-d", str(tool), str(SPIN_SRC)], check=True)
 
 
 def checker_pointer(port) -> list[str]:
@@ -114,7 +153,7 @@ def compiled_oracle(port) -> tuple[Path, Path]:
     about two seconds), in the tool cache."""
     import hashlib
     import shutil
-    sources = [Path(p) for p in adapter_sources(port)] + [KIT / "oracle" / "EngineOracle.java",
+    sources = [Path(p) for p in adapter_sources(port)] + [KIT / "oracle" / "EngineOracle.java", SPIN_SRC,
                                                          *sorted((port.tools / "oracle").glob("*.java"))]
     h = hashlib.sha256()
     for p in sources:
@@ -171,6 +210,8 @@ def main(port, argv) -> int:
                 dest.write_bytes(rewrite_system(f.read_bytes()))
             elif f.is_file() and "META-INF" not in f.parts:
                 (data / f.name).write_bytes(f.read_bytes())
+        copy_manifest(EXTRACTED, data)
+        spin_yield(java, tool, classes, port.logs / "oracle-spin-waits.txt")
         fonts = tmp / "fonts.txt"
         subprocess.run([str(args.exe), "--data", str(EXTRACTED), "--ticks", "0", "--font-metrics", str(fonts), "--quiet"], check=True)
         # adapter first, so its API classes are found before nothing else; the game loads resources
@@ -183,7 +224,7 @@ def main(port, argv) -> int:
 
         def run_java(seed, extra=()):
             script, java_trace, _ = paths(seed)
-            cmd = [str(java), "-Djava.awt.headless=true", *os.environ.get("J2PK_JVM_OPTS", "").split(), *props, f"-Xbootclasspath/a:{boot}",
+            cmd = [str(java), "-Djava.awt.headless=true", *JVM_CHARSET, *os.environ.get("J2PK_JVM_OPTS", "").split(), *props, f"-Xbootclasspath/a:{boot}",
                    f"--patch-module=java.base={data}", "EngineOracle", str(script), str(args.ticks), str(seed),
                    str(java_trace), *extra]
             subprocess.run(cmd, check=True)

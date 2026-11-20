@@ -109,7 +109,7 @@ def clash_names(renames: list, merged_text: str, class_prefix: str) -> list[str]
 
 
 _INIT_CLASS = re.compile(r"\n([ \t]*)(?:private |static |final )*class \$Init \{\n(.*?)\n\1\}\n", re.S)
-_INIT_HEAD = re.compile(r"(?:private )?static [\w$\[\]]+ (value\d+)\(\) \{")
+_INIT_HEAD = re.compile(r"(?:private )?static [\w$\[\]]+ ((?:value|finish)\d+)\(\) \{")
 _INIT_STATIC = re.compile(r"(?:private )?static [\w$\[\]]+ (v\d+);")
 _INIT_LOCAL = re.compile(r"[\w$\[\]]+ (v\d+) = (.*)", re.S)
 _INIT_STORE = re.compile(r"(v\d+) = (.*)", re.S)
@@ -196,7 +196,9 @@ def inline_init_helpers(texts: dict) -> int:
     A helper may first build locals (moved into the expression that reads them; dropped when none
     does: the bytecode built them and let them go) and may store its value in a static of $Init
     that later helpers read (`v0 = new short[]{...}; return v0;`, then `return v0.length;`): that
-    static becomes the constant the helper initialises. Anything else is left for a fix.
+    static becomes the constant the helper initialises. The <clinit>'s tail after the last constant
+    comes as `Object $initialized = $Init.finishN();` (no such field in the class file): when it only
+    builds locals and returns null, the line goes too. Anything else is left for a fix.
     Returns the number of uses inlined."""
     total = 0
     for name, text in texts.items():
@@ -218,10 +220,19 @@ def inline_init_helpers(texts: dict) -> int:
             continue
         text = text[:m.start()] + "\n" + text[m.end():]
         for helper, (expr, _) in values.items():
+            if helper.startswith("finish"):
+                if expr != "null":
+                    ok = False
+                    break
+                text, n = re.subn(rf"\n[ \t]*[\w$\[\]]+ \$initialized = \$Init\.{helper}\(\);", "", text)
+                total += n
+                continue
             for static, constant in statics.items():
                 expr = re.sub(rf"\b{static}\b", constant, expr)
             text, n = re.subn(rf"\$Init\.{helper}\(\)", lambda _, e=expr: e, text)
             total += n
+        if not ok:
+            continue
         texts[name] = text
     return total
 
