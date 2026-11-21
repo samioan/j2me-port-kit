@@ -72,9 +72,13 @@ def c_string(text: str) -> str:
     return '"' + "".join(out) + '"'
 
 
+# Optional APIs a JAR may use, and the kit's compile stub for each (j2pk/javatools.py KIT_STUBS).
+OPTIONAL_APIS = [(b"javax/microedition/m3g/", "jsr184.jar"), (b"com/mascotcapsule/micro3d/v3/", "mascot3.jar")]
+
+
 def read_jar(path: Path):
     data = path.read_bytes()
-    info = {"sha256": hashlib.sha256(data).hexdigest(), "manifest": {}, "classes": {}, "resources": []}
+    info = {"sha256": hashlib.sha256(data).hexdigest(), "manifest": {}, "classes": {}, "resources": [], "stubs": []}
     with zipfile.ZipFile(path) as z:
         for entry in z.infolist():
             if entry.is_dir():
@@ -86,8 +90,12 @@ def read_jar(path: Path):
                         k, v = line.split(":", 1)
                         info["manifest"][k.strip()] = v.strip()
             elif entry.filename.endswith(".class"):
-                this, sup, ifaces = class_info(z.read(entry))
+                body = z.read(entry)
+                this, sup, ifaces = class_info(body)
                 info["classes"][this] = (sup, ifaces)
+                for package, stub in OPTIONAL_APIS:
+                    if package in body and stub not in info["stubs"]:
+                        info["stubs"].append(stub)
             elif not entry.filename.upper().startswith("META-INF/"):
                 info["resources"].append(entry.filename)
     return info
@@ -315,6 +323,12 @@ def main(_port, argv) -> int:
         pj = root / "port.json"
         text = pj.read_text(encoding="utf-8")
         pj.write_text(text.replace('  "split_locals": true,\n', f'  "decompiler": "{a.decompiler}",\n  "split_locals": true,\n', 1),
+                      encoding="utf-8", newline="\n")
+    if jar["stubs"]:  # a 3D API: its compile stub joins the defaults (the runtime has no implementation yet)
+        pj = root / "port.json"
+        text = pj.read_text(encoding="utf-8")
+        names = ["cldcapi11.jar", "midpapi20.jar", "nokiaui.jar", *sorted(jar["stubs"])]
+        pj.write_text(text.replace('  "split_locals": true,\n', f'  "split_locals": true,\n  "stubs": {json.dumps(names)},\n', 1),
                       encoding="utf-8", newline="\n")
     (root / "roms").mkdir(exist_ok=True)
     shutil.copyfile(a.jar, root / "roms" / a.jar.name)

@@ -37,6 +37,9 @@ import java.util.Map;
  *                          script's landscape (x, y) arrives as (width - y, x); the glue turns them)
  *   oracle.stop_on_destroy "true": the trace ends when the game calls notifyDestroyed
  *   oracle.threads         "services" or "hook" (see oracle.OracleThread)
+ *   oracle.input           "" (key and touch events run at the tick start) or "block": they run at
+ *                          the game thread's next sleep/yield (oracle.OracleThread.pendingInput), for a
+ *                          game that clears its key latch right after painting (Devil May Cry 4)
  *   oracle.ignore          Class.field (statics and the canvas's fields) hashed by array length only:
  *                          what the original cannot reproduce here, such as pixels read back with getRGB
  *   oracle.width/height    the handset's screen
@@ -92,6 +95,9 @@ public final class EngineOracle {
         if (v instanceof Byte) return (Byte) v;
         if (v instanceof Character) return (Character) v;
         if (v instanceof Boolean) return ((Boolean) v) ? 1 : 0;
+        // floats by their bits, one NaN (the native StateSink::value(jfloat / jdouble))
+        if (v instanceof Float) return Float.floatToIntBits((Float) v) & 0xffffffffL;
+        if (v instanceof Double) return Double.doubleToLongBits((Double) v);
         if (v instanceof String) {
             String s = (String) v;
             long h = mix(SEED, s.length());
@@ -107,6 +113,8 @@ public final class EngineOracle {
             else if (v instanceof boolean[]) { for (boolean x : (boolean[]) v) h = mix(h, x ? 1 : 0); }
             else if (v instanceof char[]) { for (char x : (char[]) v) h = mix(h, x); }
             else if (v instanceof long[]) { for (long x : (long[]) v) h = mix(h, x); }
+            else if (v instanceof float[]) { for (float x : (float[]) v) h = mix(h, Float.floatToIntBits(x) & 0xffffffffL); }
+            else if (v instanceof double[]) { for (double x : (double[]) v) h = mix(h, Double.doubleToLongBits(x)); }
             else for (int i = 0; i < n; i++) h = mix(h, value(Array.get(v, i)));
             return h;
         }
@@ -315,6 +323,14 @@ public final class EngineOracle {
             toGame.acquireUninterruptibly();
             try {
                 target.run();
+                // Display.callSerially calls, in order (an exception ends that call only)
+                for (Runnable next; (next = javax.microedition.lcdui.Display.serial.poll()) != null;) {
+                    try {
+                        next.run();
+                    } catch (RuntimeException e) {
+                        System.err.println("uncaught in callSerially: " + e);
+                    }
+                }
             } catch (Throwable t) {
                 System.err.println("game thread ended: " + t);
             }
@@ -340,29 +356,49 @@ public final class EngineOracle {
         List<Class<?>> canvasChain = new ArrayList<>();
         for (Class<?> k = game; k == game || gameClass(k); k = k.getSuperclass()) canvasChain.add(0, k);
         for (Class<?> k : canvasChain) gameFields.addAll(fields(k, false));
+        boolean inputAtBlock = "block".equals(System.getProperty("oracle.input"));
         try (PrintWriter trace = new PrintWriter(Files.newBufferedWriter(Paths.get(args[3]), StandardCharsets.UTF_8))) {
             for (int t = 0; t < ticks; t++) {
                 tickMarker(t);
                 for (String[] ev : events) {
                     if (Integer.parseInt(ev[0]) != t) continue;
-                    // an exception from an event handler ends that call only (the phone's event
-                    // thread, and engine_sched's deliver, log it and go on)
-                    try {
-                        switch (ev[1]) {
-                            case "+": keyPressed.invoke(canvas, Integer.parseInt(ev[2])); break;
-                            case "-": keyReleased.invoke(canvas, Integer.parseInt(ev[2])); break;
-                            default: {
-                                if (pPressed == null) throw new IllegalStateException("pointer event in the script, but oracle.pointer is not set");
-                                int x = Integer.parseInt(ev[2]), y = Integer.parseInt(ev[3]);
-                                Method m = ev[1].equals("P") ? pPressed : ev[1].equals("R") ? pReleased : pDragged;
-                                if (pointer.equals("portrait")) m.invoke(canvas, height - y, x);
-                                else if (pointer.equals("rotated")) m.invoke(canvas, width - y, x);
-                                else m.invoke(canvas, x, y);
-                            }
+                    // the call: now, or with oracle.input=block at the game thread's next sleep/yield
+                    // (OracleThread.pendingInput; the native glue's sched::deliver does the same)
+                    final Method call;
+                    final Object[] callArgs;
+                    switch (ev[1]) {
+                        case "+":
+                            call = oracleKey(canvas, Integer.parseInt(ev[2]), true) ? keyPressed : null;
+                            callArgs = new Object[]{Integer.parseInt(ev[2])};
+                            break;
+                        case "-":
+                            call = oracleKey(canvas, Integer.parseInt(ev[2]), false) ? keyReleased : null;
+                            callArgs = new Object[]{Integer.parseInt(ev[2])};
+                            break;
+                        default: {
+                            if (pPressed == null) throw new IllegalStateException("pointer event in the script, but oracle.pointer is not set");
+                            int x = Integer.parseInt(ev[2]), y = Integer.parseInt(ev[3]);
+                            call = ev[1].equals("P") ? pPressed : ev[1].equals("R") ? pReleased : pDragged;
+                            callArgs = pointer.equals("portrait") ? new Object[]{height - y, x}
+                                : pointer.equals("rotated") ? new Object[]{width - y, x} : new Object[]{x, y};
                         }
-                    } catch (java.lang.reflect.InvocationTargetException e) {
-                        System.err.println("uncaught in event " + String.join(" ", ev) + ": " + e.getCause());
                     }
+                    if (call == null) continue;
+                    final Object receiver = canvas;
+                    final String label = String.join(" ", ev);
+                    Runnable event = () -> {
+                        // an exception from an event handler ends that call only (the phone's event
+                        // thread, and engine_sched's deliver, log it and go on)
+                        try {
+                            call.invoke(receiver, callArgs);
+                        } catch (java.lang.reflect.InvocationTargetException e) {
+                            System.err.println("uncaught in event " + label + ": " + e.getCause());
+                        } catch (IllegalAccessException e) {
+                            throw new IllegalStateException(e);
+                        }
+                    };
+                    if (inputAtBlock && !done[0]) oracle.OracleThread.pendingInput.add(event);
+                    else event.run();
                 }
                 if (!done[0]) {
                     toGame.release();
@@ -385,5 +421,11 @@ public final class EngineOracle {
             }
         }
         System.exit(0);
+    }
+
+    /** GameCanvas key states (getKeyStates) see every key event; false when the canvas suppresses it. */
+    static boolean oracleKey(Object canvas, int key, boolean down) {
+        return !(canvas instanceof javax.microedition.lcdui.Canvas)
+            || javax.microedition.lcdui.game.GameCanvas.oracleKey((javax.microedition.lcdui.Canvas) canvas, key, down);
     }
 }

@@ -35,3 +35,19 @@ def mash(events, rng, start, end, keys):
 
 def write_script(path, events):
     path.write_text("".join(f"{t} {op} {key}\n" for t, op, key in sorted(events, key=lambda e: e[0])), encoding="ascii")
+
+
+def keypad_mash(events, rng, start, end, keys, max_held=3):
+    """mash as a phone keypad allows it: a key is not pressed again while it is held, and at most
+    max_held keys are down at once. Games that count or toggle held keys (Devil May Cry 4's o.g,
+    Devil May Cry 3D's XOR on release) go wrong on presses a keypad cannot make."""
+    held_until = {}
+    t = start
+    while t < end:
+        key = rng.choice(keys)
+        hold = rng.choice((1, 1, 2, 3, 5, 8, 13, 21, 34))
+        held = sum(1 for u in held_until.values() if u >= t)
+        if held_until.get(key, -1) < t and held < max_held:
+            tap(events, t, key, hold)
+            held_until[key] = t + hold
+        t += rng.choice((1, 1, 2, 3, 4, 6, 9))

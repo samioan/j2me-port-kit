@@ -3,6 +3,7 @@
 // frame captures. j2pk oracle compares its trace with the original class files
 // (kit/oracle/EngineOracle.java).
 #include "engine_api.h"
+namespace j2me { void fontMetricsChars(const std::vector<int>& chars); } // runtime/midp.h
 #include "host_util.h"
 #include <cstdio>
 #include <cstdlib>
@@ -140,7 +141,7 @@ static void writePpm(const std::string& path) {
 int main(int argc, char** argv) {
     int ticks = 100, dumpTick = -1, callsTick = -1, width = gameapi::kBaseWidth;
     long long seed = 12345;
-    std::string script, trace, dumpPath, fontsPath, callsPath;
+    std::string script, trace, dumpPath, fontsPath, callsPath, fontChars;
     std::multimap<int, std::string> shots;
     bool describe = false, interpolation = false, verifyReplay = false, optionsMenu = false, portrait = false;
     std::multimap<int, std::string> midShots;
@@ -168,6 +169,7 @@ int main(int argc, char** argv) {
         else if (a == "--mid-shot") { int t = std::atoi(next().c_str()); midShots.emplace(t, next()); interpolation = true; }
         else if (a == "--quiet") g_quiet = true;
         else if (a == "--font-metrics") fontsPath = next(); // for the oracle's Font
+        else if (a == "--font-chars") fontChars = next(); // characters past 256 the metrics list (j2pk oracle)
         else if (a == "--pointer") portrait = next() == "portrait"; // port.json oracle.pointer
         else if (a == "--options-menu") optionsMenu = true; // the desktop configuration: OPTIONS entry and desktopFixes
         else if (a == "--sample-settings") g_samplePages = true; // stand-in settings pages for the options screen
@@ -206,6 +208,12 @@ int main(int argc, char** argv) {
     gameapi::configure(options);
     gameapi::start(seed, true);
     if (!fontsPath.empty()) {
+        if (!fontChars.empty()) {
+            std::ifstream in(fontChars);
+            std::vector<int> chars;
+            for (int c; in >> c;) chars.push_back(c);
+            j2me::fontMetricsChars(chars);
+        }
         std::ofstream out(fontsPath, std::ios::binary);
         out << gameapi::fontMetrics();
         if (ticks == 0) return 0;

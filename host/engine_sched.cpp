@@ -68,6 +68,14 @@ bool serviceBlock() {
     return true;
 }
 
+// Config::frameMs: the painted frame took the phone at least that long.
+void frameFloor() {
+    if (g_config.frameMs > 0 && g_clock - g_boundary < g_config.frameMs) {
+        g_clock = g_boundary + g_config.frameMs;
+        System::virtualTime = g_clock;
+    }
+}
+
 void endTick() {
     runServices();
     if (g_config.boundary) g_config.boundary();
@@ -108,14 +116,35 @@ void afterBlock() {
     Canvas* canvas = Canvas::repaintPending ? g_config.canvas() : nullptr;
     if (canvas != nullptr) {
         paintNow(canvas);
+        frameFloor();
         endTick();
     } else if (g_clock - g_boundary >= kIdleTickMs) {
         endTick();
     }
 }
 
+// Config::inputAtBlock: events waiting for the game thread's next sleep/yield.
+std::vector<std::pair<std::string, std::function<void()>>> g_pendingInput;
+
+void runEvent(const std::string& what, const std::function<void()>& call) {
+    System::virtualTime = g_clock;
+    try {
+        call();
+    } catch (JavaThrow& e) {
+        hostLog("uncaught in " + what + ": " + jutf8(e.ex->toString()));
+    }
+}
+
+void runInput() {
+    if (g_pendingInput.empty()) return;
+    auto run = std::move(g_pendingInput);
+    g_pendingInput.clear();
+    for (auto& e : run) runEvent(e.first, e.second);
+}
+
 void onYield() {
     if (serviceBlock()) return;
+    runInput();
     g_clock += 1;
     System::virtualTime = g_clock;
     afterBlock();
@@ -123,13 +152,35 @@ void onYield() {
 
 void onSleep(jlong ms) {
     if (serviceBlock()) return;
+    runInput();
     g_clock += ms > 1 ? ms : 1;
     System::virtualTime = g_clock;
     afterBlock();
 }
 
+// A paint from a service thread only paints; the game thread's ends the tick (OracleThread the same).
+bool inService() { return g_currentService != nullptr && fiber::current() == g_currentService->fiber; }
+
 void onService(Canvas* canvas) {
     paintNow(canvas);
+    if (inService()) return;
+    frameFloor();
+    endTick();
+}
+
+// GameCanvas.flushGraphics: the off-screen buffer goes to the screen (GameCanvas::paint, not the game's
+// override) and the tick ends, as serviceRepaints does.
+struct FlushPaint : Canvas {
+    GameCanvas* source;
+    explicit FlushPaint(GameCanvas* s) : source(s) {}
+    void paint(Ref<Graphics> g) override { source->GameCanvas::paint(g); }
+};
+
+void onFlush(GameCanvas* canvas) {
+    FlushPaint flush(canvas);
+    paintNow(&flush);
+    if (inService()) return;
+    frameFloor();
     endTick();
 }
 
@@ -151,6 +202,16 @@ void onStart(const Ref<Object>& runnable) {
 void gameThread(void*) {
     try {
         if (g_runnable != nullptr) g_config.run(g_runnable);
+        // Display.callSerially calls, in order (an exception ends that call only); the oracle the same
+        while (!Display::serial.empty()) {
+            Ref<Object> next = Display::serial.front();
+            Display::serial.pop_front();
+            try {
+                g_config.run(next);
+            } catch (JavaThrow& e) {
+                hostLog("uncaught in callSerially: " + jutf8(e.ex->toString()));
+            }
+        }
     } catch (JavaThrow& e) {
         hostLog("game thread ended: " + jutf8(e.ex->toString()));
     }
@@ -167,6 +228,7 @@ void install(const Config& config) {
     Thread::yieldHook = onYield;
     Thread::sleepHook = onSleep;
     Canvas::serviceHook = onService;
+    GameCanvas::flushHook = onFlush;
 }
 
 void startGameFiber() {
@@ -244,12 +306,11 @@ gameapi::Frame frame() {
 }
 
 void deliver(const char* what, const std::function<void()>& call) {
-    System::virtualTime = g_clock;
-    try {
-        call();
-    } catch (JavaThrow& e) {
-        hostLog(std::string("uncaught in ") + what + ": " + jutf8(e.ex->toString()));
+    if (g_config.inputAtBlock && g_gameFiber && !g_threadDone) {
+        g_pendingInput.emplace_back(what, call);
+        return;
     }
+    runEvent(what, call);
 }
 
 } // namespace j2me::sched

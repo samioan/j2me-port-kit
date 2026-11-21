@@ -4,6 +4,8 @@
 #pragma once
 #include "jrt.h"
 
+#include <deque>
+
 namespace j2me {
 
 struct Graphics;
@@ -52,6 +54,10 @@ struct Font : Object {
 // Pixel heights for SIZE_SMALL / MEDIUM / LARGE on the original handset; set once by the glue.
 void fontConfigure(int smallPx, int mediumPx, int largePx, const char* faceName);
 std::string fontMetrics();
+// Pixels a software renderer wrote into g's target (x, y absolute), kept by an interpolation recording.
+void recordPixels(Graphics& g, jint x, jint y, jint w, jint h);
+// Characters past the first 256 whose widths fontMetrics also lists (the checker's --font-chars).
+void fontMetricsChars(const std::vector<int>& chars);
 
 struct Graphics : Object {
     static constexpr jint HCENTER = 1, VCENTER = 2, LEFT = 4, RIGHT = 8, TOP = 16, BOTTOM = 32, BASELINE = 64;
@@ -153,7 +159,10 @@ struct Display : Object {
     Ref<Displayable> getCurrent() { return nullptr; }
     jboolean vibrate(jint) { return false; }
     jboolean flashBacklight(jint) { return false; }
-    void callSerially(const Ref<Object>&) {}
+    // callSerially: the calls run in order on the game thread once its run() returns (engine_sched.cpp),
+    // as on a phone's event thread; the oracle's Display does the same.
+    static inline std::deque<Ref<Object>> serial;
+    void callSerially(const Ref<Object>& r) { if (r != nullptr) serial.push_back(r); }
     jint numColors() { return 65536; }
     jint numAlphaLevels() { return 256; }
     jboolean isColor() { return true; }
@@ -214,6 +223,94 @@ struct Canvas : Displayable {
 struct FullCanvas : Canvas {
     static constexpr jint KEY_SOFTKEY1 = -6, KEY_SOFTKEY2 = -7, KEY_SEND = -10, KEY_END = -11, KEY_SOFTKEY3 = -5,
                           KEY_UP_ARROW = -1, KEY_DOWN_ARROW = -2, KEY_LEFT_ARROW = -3, KEY_RIGHT_ARROW = -4;
+};
+
+// javax.microedition.lcdui.game.GameCanvas: an off-screen buffer the game draws into (getGraphics)
+// and pushes to the screen (flushGraphics: the buffer is drawn and the tick ends, without calling an
+// overridden paint), and polled key states. The glue reports keys with keyEvent before delivering
+// them (oracle/adapter's GameCanvas.oracleKey does the same on the oracle side).
+struct GameCanvas : Canvas {
+    static constexpr jint UP_PRESSED = 1 << UP, DOWN_PRESSED = 1 << DOWN, LEFT_PRESSED = 1 << LEFT,
+                          RIGHT_PRESSED = 1 << RIGHT, FIRE_PRESSED = 1 << FIRE, GAME_A_PRESSED = 1 << GAME_A,
+                          GAME_B_PRESSED = 1 << GAME_B, GAME_C_PRESSED = 1 << GAME_C, GAME_D_PRESSED = 1 << GAME_D;
+    explicit GameCanvas(jboolean suppressKeyEvents) : suppressKeys(suppressKeyEvents) {}
+    jboolean suppressKeys;
+    jint keysHeld = 0, keysLatched = 0;
+    Ref<Image> buffer;
+    Ref<Graphics> getGraphics();
+    void flushGraphics() { if (flushHook) flushHook(this); }
+    void flushGraphics(jint, jint, jint, jint) { flushGraphics(); }
+    jint getKeyStates() { jint s = keysHeld | keysLatched; keysLatched = 0; return s; }
+    void paint(Ref<Graphics> g) override;
+    // The key-state bookkeeping for a key event; false when the event is not delivered (suppressed game keys).
+    static bool keyEvent(Canvas* canvas, jint keyCode, bool down);
+    static inline void (*flushHook)(GameCanvas* canvas) = nullptr;
+};
+
+// javax.microedition.lcdui.game Layer, Sprite and TiledLayer (MIDP 2.0). The state is the oracle
+// adapter's (oracle/adapter/javax/microedition/lcdui/game); collidesWith compares bounding boxes only.
+struct TiledLayer;
+struct Layer : Object {
+    jint x = 0, y = 0, width = 0, height = 0;
+    bool visible = true;
+    Layer(jint w, jint h) : width(w), height(h) {}
+    void setPosition(jint nx, jint ny) { x = nx; y = ny; }
+    void move(jint dx, jint dy) { x += dx; y += dy; }
+    jint getX() { return x; }
+    jint getY() { return y; }
+    jint getWidth() { return width; }
+    jint getHeight() { return height; }
+    void setVisible(jboolean v) { visible = v; }
+    jboolean isVisible() { return visible; }
+    virtual void paint(Ref<Graphics> g) = 0;
+};
+struct Sprite : Layer {
+    static constexpr jint TRANS_NONE = 0, TRANS_ROT90 = 5, TRANS_ROT180 = 3, TRANS_ROT270 = 6, TRANS_MIRROR = 2,
+                          TRANS_MIRROR_ROT90 = 7, TRANS_MIRROR_ROT180 = 1, TRANS_MIRROR_ROT270 = 4;
+    Ref<Image> image;
+    jint frameW = 0, frameH = 0, rawFrames = 0, refX = 0, refY = 0, transform = 0, seqIndex = 0;
+    std::vector<jint> sequence;
+    explicit Sprite(const Ref<Image>& img);
+    Sprite(const Ref<Image>& img, jint fw, jint fh);
+    explicit Sprite(const Ref<Sprite>& s);
+    void setImage(const Ref<Image>& img, jint fw, jint fh);
+    void defineReferencePixel(jint rx, jint ry) { refX = rx; refY = ry; }
+    void setRefPixelPosition(jint rx, jint ry);
+    jint getRefPixelX();
+    jint getRefPixelY();
+    void setFrame(jint index);
+    jint getFrame() { return seqIndex; }
+    jint getRawFrameCount() { return rawFrames; }
+    jint getFrameSequenceLength() { return static_cast<jint>(sequence.size()); }
+    void nextFrame() { seqIndex = (seqIndex + 1) % getFrameSequenceLength(); }
+    void prevFrame() { seqIndex = (seqIndex + getFrameSequenceLength() - 1) % getFrameSequenceLength(); }
+    void setFrameSequence(const Arr<jint>& seq);
+    void setTransform(jint t);
+    void defineCollisionRectangle(jint, jint, jint cw, jint ch);
+    jboolean collidesWith(const Ref<Sprite>& s, jboolean pixelLevel);
+    jboolean collidesWith(const Ref<TiledLayer>& t, jboolean pixelLevel);
+    jboolean collidesWith(const Ref<Image>& img, jint ix, jint iy, jboolean pixelLevel);
+    void paint(Ref<Graphics> g) override;
+    void transformed(jint px, jint py, jint& ox, jint& oy) const;
+};
+struct TiledLayer : Layer {
+    jint columns, rows, tileW, tileH, staticTiles = 0;
+    std::vector<jint> cells, animated;
+    Ref<Image> image;
+    TiledLayer(jint cols, jint rws, const Ref<Image>& img, jint tw, jint th);
+    void setStaticTileSet(const Ref<Image>& img, jint tw, jint th);
+    jint createAnimatedTile(jint staticIndex);
+    void setAnimatedTile(jint index, jint staticIndex);
+    jint getAnimatedTile(jint index);
+    void setCell(jint col, jint row, jint index);
+    jint getCell(jint col, jint row);
+    void fillCells(jint col, jint row, jint numCols, jint numRows, jint index);
+    jint getCellWidth() { return tileW; }
+    jint getCellHeight() { return tileH; }
+    jint getColumns() { return columns; }
+    jint getRows() { return rows; }
+    void paint(Ref<Graphics> g) override;
+    void checkIndex(jint index) const;
 };
 
 // Audio. All sources play through the host's single music channel: the phones these games were made
@@ -299,11 +396,59 @@ J2ME_RMS_EXCEPTION(RecordStoreNotOpenException, RecordStoreException)
 J2ME_RMS_EXCEPTION(InvalidRecordIDException, RecordStoreException)
 #undef J2ME_RMS_EXCEPTION
 struct RecordEnumeration;
+// javax.microedition.io (the Generic Connection Framework). A desktop port makes no network requests:
+// Connector::open always throws IOException("network unavailable"), as the oracle's Connector does.
+// The connection types exist for the generated code (interfaces are plain Objects in the translation).
+struct Connection : Object {
+    virtual void close() {}
+};
+struct InputConnection : Connection {
+    virtual Ref<InputStream> openInputStream() { throwJava("java.io.IOException", "network unavailable"); }
+    virtual Ref<DataInputStream> openDataInputStream() { throwJava("java.io.IOException", "network unavailable"); }
+};
+struct OutputConnection : Connection {
+    virtual Ref<OutputStream> openOutputStream() { throwJava("java.io.IOException", "network unavailable"); }
+    virtual Ref<DataOutputStream> openDataOutputStream() { throwJava("java.io.IOException", "network unavailable"); }
+};
+struct StreamConnection : InputConnection {
+    virtual Ref<OutputStream> openOutputStream() { throwJava("java.io.IOException", "network unavailable"); }
+    virtual Ref<DataOutputStream> openDataOutputStream() { throwJava("java.io.IOException", "network unavailable"); }
+};
+struct ContentConnection : StreamConnection {
+    virtual Ref<String> getType() { return nullptr; }
+    virtual Ref<String> getEncoding() { return nullptr; }
+    virtual jlong getLength() { return -1; }
+};
+struct HttpConnection : ContentConnection {
+    static inline const char16_t* const GET = u"GET";
+    static constexpr jint HTTP_OK = 200, HTTP_MULT_CHOICE = 300, HTTP_NOT_FOUND = 404;
+    virtual void setRequestMethod(const Ref<String>&) {}
+    virtual void setRequestProperty(const Ref<String>&, const Ref<String>&) {}
+    virtual jint getResponseCode() { throwJava("java.io.IOException", "network unavailable"); }
+    virtual Ref<String> getHeaderField(const Ref<String>&) { return nullptr; }
+};
+struct ConnectionNotFoundException : IOException {
+    ConnectionNotFoundException() { kind = "javax.microedition.io.ConnectionNotFoundException"; }
+    explicit ConnectionNotFoundException(const Ref<String>& m) : IOException(m) { kind = "javax.microedition.io.ConnectionNotFoundException"; }
+};
+struct Connector {
+    static constexpr jint READ = 1, WRITE = 2, READ_WRITE = 3;
+    static Ref<Connection> open(const Ref<String>& name) { return open(name, READ_WRITE, false); }
+    static Ref<Connection> open(const Ref<String>& name, jint mode) { return open(name, mode, false); }
+    static Ref<Connection> open(const Ref<String>& name, jint, jboolean) {
+        if (name == nullptr) throwJava("java.lang.IllegalArgumentException", "null URL");
+        throwJava("java.io.IOException", "network unavailable");
+    }
+};
+
 struct RecordStore : Object {
     std::string name;
     std::vector<std::pair<jint, std::vector<std::uint8_t>>> records;
     jint nextId = 1;
+    static constexpr jint AUTHMODE_PRIVATE = 0, AUTHMODE_ANY = 1;
     static Ref<RecordStore> openRecordStore(const Ref<String>& name, jboolean create);
+    // MIDP 2.0: the authorization mode and writability only matter between MIDlet suites.
+    static Ref<RecordStore> openRecordStore(const Ref<String>& name, jboolean create, jint, jboolean) { return openRecordStore(name, create); }
     static void deleteRecordStore(const Ref<String>& name);
     static Arr<Ref<String>> listRecordStores();  // null when there are none, as in MIDP
     jint getNumRecords() { return static_cast<jint>(records.size()); }

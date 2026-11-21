@@ -45,6 +45,28 @@ translation is cheap). Ask before doing it.
 - An Android game (Dungeon Hunter 2): JADX for the Java/Kotlin side, Ghidra for native libraries;
   release layer only.
 
+## 3D APIs
+
+`j2pk new` gives a JAR that uses M3G (JSR-184) or Mascot Capsule v3 that package's compile stubs
+(`port.json` "stubs": `jsr184.jar`, `mascot3.jar`, built from `kit/java/stubs`).
+
+- Mascot Capsule v3 (`com.mascotcapsule.micro3d.v3`) is supported: `kit/runtime/micro3d.h` and
+  `micro3d.cpp` (the math and everything a game reads back, the same arithmetic as the oracle's
+  `oracle/adapter/com/mascotcapsule/micro3d/v3`), `micro3d_render.cpp` (.mbac and .mtra version 5,
+  BMP textures, a software renderer; drawing exists only natively). Devil May Cry 3D.
+  `J2PK_DUMP3D=DIR` (checker) and `-Doracle.dump3d=DIR` (`J2PK_JVM_OPTS`) save every model,
+  animation and texture a game loads, to compare the two sides or study a format.
+- M3G (`javax.microedition.m3g`) is supported the same way: `kit/runtime/m3g.h` and `m3g.cpp`
+  (the object model, argument checks and the `.m3g` loader, member for member the oracle's
+  `oracle/adapter/javax/microedition/m3g`, so what a game reads back agrees) and `m3g_render.cpp`
+  (native only: scene graph traversal, layers, Material lighting, two texture units, fog, near
+  clipping, culling, depth buffer, CompositingMode blending). `animate()` applies nothing and
+  returns 0 on both sides; keyframe data is skipped. Galaxy on Fire. `J2PK_M3G_STATS=1` (checker)
+  prints per frame the render calls, draws, triangles clipped and culled, and fragments rejected by
+  the depth and alpha tests, and why a render call drew nothing (no camera, no meshes in scope).
+- `lcdui.game` (`Layer`, `Sprite`, `TiledLayer`) is in the runtime and the oracle adapter
+  (bounding-box collisions only).
+
 ## Deciding
 
 1. Is it a JAR with its logic in its own classes? If not, approach "not J2ME" or 2.

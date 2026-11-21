@@ -8,7 +8,13 @@ public class Display {
     public Displayable getCurrent() { return null; }
     public boolean vibrate(int ms) { return false; }
     public boolean flashBacklight(int ms) { return false; }
-    public void callSerially(Runnable r) {}
+    /**
+     * callSerially: the calls run in order on the game thread once its run() returns (EngineOracle),
+     * as on a phone's event thread; Devil May Cry 3D runs every frame this way. engine_sched.cpp's
+     * game thread does the same with Display::serial.
+     */
+    public static final java.util.ArrayDeque<Runnable> serial = new java.util.ArrayDeque<>();
+    public void callSerially(Runnable r) { if (r != null) serial.add(r); }
     public int numColors() { return 65536; }
     public int numAlphaLevels() { return 256; }
     public boolean isColor() { return true; }

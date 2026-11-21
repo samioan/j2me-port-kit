@@ -11,6 +11,11 @@ public class RecordStore {
     final List<int[]> ids = new ArrayList<>();
     final List<byte[]> data = new ArrayList<>();
     int nextId = 1;
+    public static final int AUTHMODE_PRIVATE = 0, AUTHMODE_ANY = 1;
+    /** MIDP 2.0: the authorization mode and writability only matter between MIDlet suites. */
+    public static RecordStore openRecordStore(String name, boolean create, int authmode, boolean writable) throws RecordStoreException {
+        return openRecordStore(name, create);
+    }
     public static RecordStore openRecordStore(String name, boolean create) throws RecordStoreException {
         String n = name.startsWith("/") ? name.substring(1) : name;
         RecordStore s = STORES.get(n);

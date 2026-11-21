@@ -46,9 +46,10 @@ def methods(javap: Path, classpath: Path, cls: str):
             ctor = m.group(1) == cls.rsplit(".", 1)[-1] and all(w in ("public", "protected", "private") for w in prefix)
             pending = "<init>" if ctor else m.group(1)
             continue
-        if line == "  static {};":
+        if re.match(r"^  (?:(?:public|protected|private) )?static \{\};$", line):
             # the static initializer (without this its code counted as the method javap printed before
-            # it, which differs between the original and a decompiler that orders methods otherwise)
+            # it, which differs between the original and a decompiler that orders methods otherwise);
+            # some obfuscators set ACC_PUBLIC on it, and javap then prints "public static {};"
             pending = "<clinit>"
             continue
         m = re.match(r"^    descriptor: (\S+)$", line)

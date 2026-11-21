@@ -209,7 +209,7 @@ struct DrawOp {
     bool wrap = false;          // a blit from a tile ring buffer (image is the tick's snapshot of it)
     jint wrapW = 0, wrapH = 0;  // that buffer's period
 };
-struct Layer {
+struct RecLayer {
     int kind;                   // 0 screen, 1 world, 2 tiles, 3 actor
     int id;                     // which tile layer (they scroll at different rates)
     const Object* key;
@@ -219,7 +219,7 @@ struct Layer {
 };
 struct Recording {
     std::vector<DrawOp> ops;
-    std::vector<Layer> layers;
+    std::vector<RecLayer> layers;
     bool valid = false;
     std::map<Image*, Ref<Image>> wrapCopies;  // each tile ring buffer as this tick first blitted from it
 };
@@ -237,7 +237,7 @@ inline bool recordingTo(const Graphics* g) { return g_rec.target == g && !g_rec.
 
 void pushLayer(int kind, const Ref<Object>& key, jint x, jint y, int id = 0) {
     if (!g_rec.target) return;
-    Layer l;
+    RecLayer l;
     l.kind = kind;
     l.id = id;
     l.key = key.p;
@@ -364,9 +364,9 @@ bool recorderReplay(double alpha, Graphics& out) {
     std::vector<std::pair<jint, jint>> shift(cur.layers.size(), std::make_pair(0, 0));
     if (prev.valid && back > 0.0) {
         for (std::size_t i = 0; i < cur.layers.size(); ++i) {
-            const Layer& l = cur.layers[i];
+            const RecLayer& l = cur.layers[i];
             if (l.kind == 0) continue;
-            for (const Layer& p : prev.layers) {
+            for (const RecLayer& p : prev.layers) {
                 if (p.kind != l.kind || p.key != l.key || p.id != l.id) continue;
                 const jint dx = p.x - l.x, dy = p.y - l.y;
                 const jint limit = l.kind == 3 ? 48 : 64;
@@ -379,7 +379,7 @@ bool recorderReplay(double alpha, Graphics& out) {
     g_rec.replaying = true;
     out.tx = out.ty = 0;
     for (const DrawOp& op : cur.ops) {
-        const Layer& l = cur.layers[static_cast<std::size_t>(op.layer)];
+        const RecLayer& l = cur.layers[static_cast<std::size_t>(op.layer)];
         const jint dx = shift[static_cast<std::size_t>(op.layer)].first, dy = shift[static_cast<std::size_t>(op.layer)].second;
         // A clip the layer inherited (the room/screen) stays put; a clip an actor set for itself moves with it.
         const bool ownClip = op.clipX != l.clipX || op.clipY != l.clipY || op.clipW != l.clipW || op.clipH != l.clipH;
@@ -765,7 +765,7 @@ Ref<Image> DirectUtils::createImage(jint w, jint h, jint argb) {
 namespace {
 struct FontFace {
     int height = 0, ascent = 0;
-    std::vector<int> advance;                       // per UTF-16 code unit < 0x2000, -1 = not yet measured
+    std::vector<int> advance;                       // per UTF-16 code unit (the BMP), -1 = not yet measured
     std::vector<std::vector<std::uint8_t>> glyph;   // coverage masks, (cell width) x height
 };
 struct FontState {
@@ -842,13 +842,13 @@ FontFace& fontFace(int key) {
     GetTextMetricsW(f.dc, &tm);
     ff.height = tm.tmHeight;
     ff.ascent = tm.tmAscent;
-    ff.advance.assign(0x2000, -1);
-    ff.glyph.resize(0x2000);
+    ff.advance.assign(0x10000, -1);
+    ff.glyph.resize(0x10000);
     return ff;
 }
 
 void measure(int key, FontFace& ff, char16_t c) {
-    if (c >= 0x2000 || ff.advance[c] >= 0) return;
+    if (ff.advance[c] >= 0) return;
     GdiFont& f = gdiFont(key);
     wchar_t wc = static_cast<wchar_t>(c);
     SIZE size = {};
@@ -867,6 +867,16 @@ void measure(int key, FontFace& ff, char16_t c) {
         for (int x = 0; x < cw; ++x)
             mask[static_cast<std::size_t>(y * cw + x)] = (px[y * f.cellW + x] & 0xff) > 127 ? 1 : 0;
 }
+// The advance alone (the metrics export measures the whole BMP; rendering every glyph is slow).
+int advanceOnly(int key, char16_t c) {
+    FontFace& ff = fontFace(key);
+    if (ff.advance[c] >= 0) return ff.advance[c];
+    GdiFont& f = gdiFont(key);
+    wchar_t wc = static_cast<wchar_t>(c);
+    SIZE size = {};
+    GetTextExtentPoint32W(f.dc, &wc, 1, &size);
+    return std::min<int>(size.cx, f.cellW);
+}
 } // namespace
 #else
 namespace {
@@ -880,13 +890,13 @@ FontFace& fontFace(int key) {
             ff.height = px + 2;
             ff.ascent = px;
         }
-        ff.advance.assign(0x2000, -1);
-        ff.glyph.resize(0x2000);
+        ff.advance.assign(0x10000, -1);
+        ff.glyph.resize(0x10000);
     }
     return ff;
 }
 void measure(int key, FontFace& ff, char16_t c) {
-    if (c >= 0x2000 || ff.advance[c] >= 0) return;
+    if (ff.advance[c] >= 0) return;
     int advance = 0, width = 0;
     auto& mask = ff.glyph[c];
     if (hostGlyph(g_fonts.face, g_fonts.px[key >> 3], key & 7, c, ff.height, advance, width, mask) && width >= 0
@@ -896,6 +906,11 @@ void measure(int key, FontFace& ff, char16_t c) {
         mask.clear();
         ff.advance[c] = (ff.height * 5) / 9;
     }
+}
+int advanceOnly(int key, char16_t c) {
+    FontFace& ff = fontFace(key);
+    measure(key, ff, c);
+    return ff.advance[c];
 }
 } // namespace
 #endif
@@ -915,7 +930,6 @@ namespace {
 int fontKey(const Font* f) { return sizeIndex(f ? f->size : 0) * 8 + ((f ? f->style : 0) & 3); }
 int advanceOf(int key, char16_t c) {
     FontFace& ff = fontFace(key);
-    if (c >= 0x2000) c = u'?';
     measure(key, ff, c);
     return ff.advance[c];
 }
@@ -974,7 +988,6 @@ void Graphics::drawText(const std::u16string& text, jint x, jint y, jint anchor)
     const int stride = target.get()->width;
     jint pen = x;
     for (char16_t c : text) {
-        if (c >= 0x2000) c = u'?';
         measure(key, ff, c);
         const auto& mask = ff.glyph[c];
         const int cw = ff.height ? static_cast<int>(mask.size()) / ff.height : 0;
@@ -1209,6 +1222,198 @@ jint Canvas::getKeyCode(jint gameAction) {
     }
 }
 
+Ref<Graphics> GameCanvas::getGraphics() {
+    if (buffer == nullptr) buffer = Image::createImage(hostCanvasWidth(), hostCanvasHeight());
+    return buffer->getGraphics();
+}
+
+void GameCanvas::paint(Ref<Graphics> g) {
+    if (buffer != nullptr) g->drawImage(buffer, 0, 0, 20);
+}
+
+bool GameCanvas::keyEvent(Canvas* canvas, jint keyCode, bool down) {
+    GameCanvas* gc = dynamic_cast<GameCanvas*>(canvas);
+    if (gc == nullptr) return true;
+    jint action = canvas->getGameAction(keyCode);
+    jint bit = action != 0 ? 1 << action : 0;
+    if (down) {
+        gc->keysHeld |= bit;
+        gc->keysLatched |= bit;
+    } else {
+        gc->keysHeld &= ~bit;
+    }
+    return !(gc->suppressKeys && bit != 0);
+}
+
+// ---------------------------------------------------------------- lcdui.game layers
+
+namespace {
+[[noreturn]] void layerArgument() { throwJava("java.lang.IllegalArgumentException", ""); }
+[[noreturn]] void layerIndex() { throwJava("java.lang.IndexOutOfBoundsException", ""); }
+bool overlap(jint ax, jint ay, jint aw, jint ah, jint bx, jint by, jint bw, jint bh) {
+    return ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah;
+}
+} // namespace
+
+Sprite::Sprite(const Ref<Image>& img) : Sprite(img, img == nullptr ? 1 : img->width, img == nullptr ? 1 : img->height) {}
+Sprite::Sprite(const Ref<Image>& img, jint fw, jint fh) : Layer(fw, fh) { setImage(img, fw, fh); }
+Sprite::Sprite(const Ref<Sprite>& s) : Layer(s == nullptr ? 0 : s->width, s == nullptr ? 0 : s->height) {
+    if (s == nullptr) throwNullPointer();
+    image = s->image; frameW = s->frameW; frameH = s->frameH; rawFrames = s->rawFrames; refX = s->refX; refY = s->refY;
+    transform = s->transform; seqIndex = s->seqIndex; sequence = s->sequence;
+    x = s->x; y = s->y; visible = s->visible;
+}
+void Sprite::setImage(const Ref<Image>& img, jint fw, jint fh) {
+    if (img == nullptr) throwNullPointer();
+    if (fw < 1 || fh < 1 || img->width % fw != 0 || img->height % fh != 0) layerArgument();
+    const jint frames = (img->width / fw) * (img->height / fh);
+    const bool keep = !sequence.empty() && frames >= rawFrames;
+    image = img; frameW = fw; frameH = fh; rawFrames = frames;
+    if (!keep) {
+        sequence.resize(static_cast<std::size_t>(frames));
+        for (jint i = 0; i < frames; ++i) sequence[static_cast<std::size_t>(i)] = i;
+        seqIndex = 0;
+    }
+    const bool swap = (transform & 4) != 0;
+    width = swap ? fh : fw;
+    height = swap ? fw : fh;
+}
+void Sprite::transformed(jint px, jint py, jint& ox, jint& oy) const {
+    const jint w = frameW, h = frameH;
+    switch (transform) {
+        case TRANS_NONE: ox = px; oy = py; break;
+        case TRANS_MIRROR: ox = w - 1 - px; oy = py; break;
+        case TRANS_MIRROR_ROT180: ox = px; oy = h - 1 - py; break;
+        case TRANS_ROT180: ox = w - 1 - px; oy = h - 1 - py; break;
+        case TRANS_MIRROR_ROT270: ox = py; oy = px; break;
+        case TRANS_ROT90: ox = h - 1 - py; oy = px; break;
+        case TRANS_ROT270: ox = py; oy = w - 1 - px; break;
+        default: ox = h - 1 - py; oy = w - 1 - px; break;
+    }
+}
+void Sprite::setRefPixelPosition(jint rx, jint ry) {
+    jint tx, ty;
+    transformed(refX, refY, tx, ty);
+    x = rx - tx;
+    y = ry - ty;
+}
+jint Sprite::getRefPixelX() { jint tx, ty; transformed(refX, refY, tx, ty); return x + tx; }
+jint Sprite::getRefPixelY() { jint tx, ty; transformed(refX, refY, tx, ty); return y + ty; }
+void Sprite::setFrame(jint index) {
+    if (index < 0 || index >= getFrameSequenceLength()) layerIndex();
+    seqIndex = index;
+}
+void Sprite::setFrameSequence(const Arr<jint>& seq) {
+    if (seq == nullptr) {
+        sequence.resize(static_cast<std::size_t>(rawFrames));
+        for (jint i = 0; i < rawFrames; ++i) sequence[static_cast<std::size_t>(i)] = i;
+    } else {
+        if (seq.length() < 1) layerArgument();
+        for (jint i = 0; i < seq.length(); ++i)
+            if (seq[i] < 0 || seq[i] >= rawFrames) throwJava("java.lang.ArrayIndexOutOfBoundsException", "");
+        sequence.assign(seq.raw(), seq.raw() + seq.length());
+    }
+    seqIndex = 0;
+}
+void Sprite::setTransform(jint t) {
+    if (t < 0 || t > 7) layerArgument();
+    const jint rx = getRefPixelX(), ry = getRefPixelY();
+    transform = t;
+    const bool swap = (t & 4) != 0;
+    width = swap ? frameH : frameW;
+    height = swap ? frameW : frameH;
+    setRefPixelPosition(rx, ry);
+}
+void Sprite::defineCollisionRectangle(jint, jint, jint cw, jint ch) {
+    if (cw < 0 || ch < 0) layerArgument();
+}
+jboolean Sprite::collidesWith(const Ref<Sprite>& s, jboolean) {
+    if (s == nullptr) throwNullPointer();
+    return visible && s->visible && overlap(x, y, width, height, s->x, s->y, s->width, s->height);
+}
+jboolean Sprite::collidesWith(const Ref<TiledLayer>& t, jboolean) {
+    if (t == nullptr) throwNullPointer();
+    return visible && t->visible && overlap(x, y, width, height, t->x, t->y, t->width, t->height);
+}
+jboolean Sprite::collidesWith(const Ref<Image>& img, jint ix, jint iy, jboolean) {
+    if (img == nullptr) throwNullPointer();
+    return visible && overlap(x, y, width, height, ix, iy, img->width, img->height);
+}
+void Sprite::paint(Ref<Graphics> g) {
+    if (g == nullptr) throwNullPointer();
+    if (!visible || sequence.empty()) return;
+    const jint frame = sequence[static_cast<std::size_t>(seqIndex)];
+    const jint cols = image->width / frameW;
+    g->drawRegion(image, (frame % cols) * frameW, (frame / cols) * frameH, frameW, frameH, transform, x, y, Graphics::TOP | Graphics::LEFT);
+}
+
+TiledLayer::TiledLayer(jint cols, jint rws, const Ref<Image>& img, jint tw, jint th)
+    : Layer(cols < 1 || tw < 1 ? 0 : cols * tw, rws < 1 || th < 1 ? 0 : rws * th), columns(cols), rows(rws), tileW(tw), tileH(th) {
+    if (img == nullptr) throwNullPointer();
+    if (cols < 1 || rws < 1 || tw < 1 || th < 1 || img->width % tw != 0 || img->height % th != 0) layerArgument();
+    cells.assign(static_cast<std::size_t>(cols) * static_cast<std::size_t>(rws), 0);
+    image = img;
+    staticTiles = (img->width / tw) * (img->height / th);
+}
+void TiledLayer::setStaticTileSet(const Ref<Image>& img, jint tw, jint th) {
+    if (img == nullptr) throwNullPointer();
+    if (tw < 1 || th < 1 || img->width % tw != 0 || img->height % th != 0) layerArgument();
+    const jint n = (img->width / tw) * (img->height / th);
+    if (n < staticTiles) {
+        std::fill(cells.begin(), cells.end(), 0);
+        animated.clear();
+    }
+    image = img; tileW = tw; tileH = th; staticTiles = n;
+    width = columns * tw;
+    height = rows * th;
+}
+jint TiledLayer::createAnimatedTile(jint staticIndex) {
+    if (staticIndex < 0 || staticIndex > staticTiles) layerIndex();
+    animated.push_back(staticIndex);
+    return -static_cast<jint>(animated.size());
+}
+void TiledLayer::setAnimatedTile(jint index, jint staticIndex) {
+    if (index >= 0 || -index > static_cast<jint>(animated.size()) || staticIndex < 0 || staticIndex > staticTiles) layerIndex();
+    animated[static_cast<std::size_t>(-index - 1)] = staticIndex;
+}
+jint TiledLayer::getAnimatedTile(jint index) {
+    if (index >= 0 || -index > static_cast<jint>(animated.size())) layerIndex();
+    return animated[static_cast<std::size_t>(-index - 1)];
+}
+void TiledLayer::checkIndex(jint index) const {
+    if (index > staticTiles || -index > static_cast<jint>(animated.size())) layerIndex();
+}
+void TiledLayer::setCell(jint col, jint row, jint index) {
+    if (col < 0 || col >= columns || row < 0 || row >= rows) layerIndex();
+    checkIndex(index);
+    cells[static_cast<std::size_t>(row * columns + col)] = index;
+}
+jint TiledLayer::getCell(jint col, jint row) {
+    if (col < 0 || col >= columns || row < 0 || row >= rows) layerIndex();
+    return cells[static_cast<std::size_t>(row * columns + col)];
+}
+void TiledLayer::fillCells(jint col, jint row, jint numCols, jint numRows, jint index) {
+    if (numCols < 0 || numRows < 0) layerArgument();
+    if (col < 0 || row < 0 || col + numCols > columns || row + numRows > rows) layerIndex();
+    checkIndex(index);
+    for (jint r = row; r < row + numRows; ++r)
+        for (jint c = col; c < col + numCols; ++c) cells[static_cast<std::size_t>(r * columns + c)] = index;
+}
+void TiledLayer::paint(Ref<Graphics> g) {
+    if (g == nullptr) throwNullPointer();
+    if (!visible) return;
+    const jint imageCols = image->width / tileW;
+    for (jint r = 0; r < rows; ++r)
+        for (jint c = 0; c < columns; ++c) {
+            jint t = cells[static_cast<std::size_t>(r * columns + c)];
+            if (t < 0) t = animated[static_cast<std::size_t>(-t - 1)];
+            if (t <= 0) continue;
+            --t;
+            g->drawRegion(image, (t % imageCols) * tileW, (t / imageCols) * tileH, tileW, tileH, 0, x + c * tileW, y + r * tileH,
+                          Graphics::TOP | Graphics::LEFT);
+        }
+}
+
 // ---------------------------------------------------------------- audio
 
 namespace {
@@ -1426,6 +1631,11 @@ void MIDlet::notifyDestroyed() { hostQuit(); }
 namespace j2me {
 // Font metrics as the oracle (tools/reference_checks) reads them: one line per size and style,
 // "size style height ascent" and the advance of characters 0..255.
+namespace {
+std::vector<int> g_metricChars;
+}
+void fontMetricsChars(const std::vector<int>& chars) { g_metricChars = chars; }
+
 std::string fontMetrics() {
     std::string out;
     const jint sizes[3] = {Font::SIZE_SMALL, Font::SIZE_MEDIUM, Font::SIZE_LARGE};
@@ -1435,7 +1645,33 @@ std::string fontMetrics() {
             out += std::to_string(size) + " " + std::to_string(style) + " " + std::to_string(f->getHeight()) + " " + std::to_string(f->getBaselinePosition());
             for (int c = 0; c < 256; ++c) out += " " + std::to_string(f->charWidth(static_cast<jchar>(c)));
             out += "\n";
+            // characters past the first 256 that the game may draw (fontMetricsChars: the oracle collects
+            // them from the JAR), as "c:1:width" (Devil May Cry 4's Chinese dialogue)
+            if (!g_metricChars.empty()) {
+                out += "X " + std::to_string(size) + " " + std::to_string(style);
+                const int key = fontKey(f.get());
+                for (int c : g_metricChars)
+                    if (c >= 256 && c < 0x10000)
+                        out += " " + std::to_string(c) + ":1:" + std::to_string(advanceOnly(key, static_cast<char16_t>(c)));
+                out += "\n";
+            }
         }
     return out;
+}
+// Software drawing outside the Graphics calls (the 3D renderers, micro3d_render.cpp) wrote into the
+// target's pixels: an interpolation recording of this paint keeps the result as an opaque pixel copy.
+void recordPixels(Graphics& g, jint x, jint y, jint w, jint h) {
+    if (!recordingTo(&g) || w <= 0 || h <= 0 || g.target == nullptr) return;
+    Image* img = g.target.get();
+    x = std::max<jint>(x, 0);
+    y = std::max<jint>(y, 0);
+    w = std::min<jint>(w, img->width - x);
+    h = std::min<jint>(h, img->height - y);
+    if (w <= 0 || h <= 0) return;
+    Arr<jint> rgb = Arr<jint>::make(w * h);
+    for (jint row = 0; row < h; ++row)
+        for (jint col = 0; col < w; ++col)
+            rgb[row * w + col] = static_cast<jint>(img->pixels[static_cast<std::size_t>((y + row) * img->width + x + col)]);
+    recordRgbOp(g, rgb, 0, w, x, y, w, h, false);
 }
 } // namespace j2me

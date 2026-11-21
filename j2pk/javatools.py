@@ -98,8 +98,34 @@ def asm() -> list[Path]:
     return [cache() / n for n in PINS if n.startswith("asm/")]
 
 
+# API stubs the kit writes itself (kit/java/stubs/<name>/, signatures only), built on first use into the
+# same cache folder as the pinned ones: port.json "stubs" names them like the others.
+KIT_STUBS = {"jsr184.jar": "jsr184", "mascot3.jar": "mascot3"}  # M3G (JSR-184), Mascot Capsule v3
+
+
+def _kit_stub(name: str) -> Path:
+    """Build kit/java/stubs/<dir> into the cache when the jar is missing or older than a source."""
+    import tempfile
+    import zipfile
+    src = Path(__file__).resolve().parent.parent / "java" / "stubs" / KIT_STUBS[name]
+    dest = cache() / "midp-stubs" / name
+    sources = sorted(src.rglob("*.java"))
+    if dest.is_file() and all(p.stat().st_mtime <= dest.stat().st_mtime for p in sources):
+        return dest
+    base = [cache() / "midp-stubs" / n for n in ("cldcapi11.jar", "midpapi20.jar")]
+    sep = ";" if sys.platform == "win32" else ":"
+    with tempfile.TemporaryDirectory() as tmp:
+        subprocess.run([str(jdk_tool("javac")), "-nowarn", "-proc:none", "-encoding", "UTF-8", "--release", "8",
+                        "-cp", sep.join(map(str, base)), "-d", tmp, *map(str, sources)], check=True)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
+            for f in sorted(Path(tmp).rglob("*.class")):
+                z.write(f, f.relative_to(tmp).as_posix())
+    return dest
+
+
 def stubs(names) -> list[Path]:
-    return [cache() / "midp-stubs" / n for n in names]
+    return [_kit_stub(n) if n in KIT_STUBS else cache() / "midp-stubs" / n for n in names]
 
 
 def classpath(names) -> str:

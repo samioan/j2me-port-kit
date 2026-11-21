@@ -14,4 +14,23 @@ public final class OracleSyst {
     public static String getProperty(String key) { return System.getProperty("oracle.sys." + key); }
     public static void gc() {}
     public static int identityHashCode(Object o) { return System.identityHashCode(o); }
+    /**
+     * Class.getResourceAsStream in the game's class files (kit/java/SpinYield.java rewrites the call):
+     * a resource in a folder (/d/s.bin) is not reachable through java.base, where the oracle puts the
+     * root files; the data folder is also on the boot class path. A relative name resolves against
+     * the class's package, as in Java.
+     */
+    public static java.io.InputStream resource(Class<?> c, String name) {
+        if (name == null) throw new NullPointerException();
+        String path = name;
+        if (path.startsWith("/")) {
+            path = path.substring(1);
+        } else {
+            String cn = c.getName();
+            int dot = cn.lastIndexOf('.');
+            if (dot > 0) path = cn.substring(0, dot).replace('.', '/') + "/" + path;
+        }
+        java.io.InputStream in = ClassLoader.getSystemResourceAsStream(path);
+        return in != null ? in : c.getResourceAsStream(name);
+    }
 }

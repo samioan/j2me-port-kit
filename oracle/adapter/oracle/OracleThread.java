@@ -42,6 +42,8 @@ public class OracleThread {
     static final ThreadLocal<Service> current = new ThreadLocal<>();
 
     static final boolean HOOK = "hook".equals(System.getProperty("oracle.threads"));
+    /** oracle.frame_ms: a tick that ends with a paint lasts at least this long (engine_sched's Config::frameMs). */
+    static final long FRAME_MS = Long.getLong("oracle.frame_ms", 0L);
 
     public void start() {
         if (HOOK) {
@@ -105,14 +107,30 @@ public class OracleThread {
      *  scheduler's business, not the game's. */
     public static int activeCount() { return 1; }
 
+    /**
+     * oracle.input=block: key and touch events of the tick, run at the game thread's next sleep or
+     * yield (on a phone the event thread delivers them while the game thread waits) instead of at the
+     * tick start. The native glue's sched::deliver queues them the same way (Config::inputAtBlock).
+     */
+    public static final java.util.List<Runnable> pendingInput = new java.util.ArrayList<>();
+
+    static void runInput() {
+        if (pendingInput.isEmpty()) return;
+        java.util.List<Runnable> run = new java.util.ArrayList<>(pendingInput);
+        pendingInput.clear();
+        for (Runnable r : run) r.run();
+    }
+
     public static void yield() {
         if (serviceBlock()) return;
+        runInput();
         OracleSyst.now += 1;
         afterBlock();
     }
 
     public static void sleep(long ms) throws InterruptedException {
         if (serviceBlock()) return;
+        runInput();
         OracleSyst.now += Math.max(ms, 1);
         afterBlock();
     }
@@ -120,6 +138,7 @@ public class OracleThread {
     static void afterBlock() {
         if (repaintPending && canvas != null) {
             paintNow(canvas);
+            frameFloor();
             endTick();
         } else if (OracleSyst.now - boundary >= 100) {
             endTick();
@@ -128,6 +147,22 @@ public class OracleThread {
 
     public static void service(Canvas c) {
         paintNow(c);
+        if (current.get() != null) return; // from a service thread: paint only (engine_sched the same)
+        frameFloor();
+        endTick();
+    }
+
+    static void frameFloor() {
+        if (FRAME_MS > 0 && OracleSyst.now - boundary < FRAME_MS) OracleSyst.now = boundary + FRAME_MS;
+    }
+
+    /** GameCanvas.flushGraphics: the buffer reaches the screen (nothing to draw here) and the tick ends. */
+    public static void flush() {
+        repaintPending = false;
+        // from a service thread (Galaxy on Fire's loading screen): the buffer reaches the screen and
+        // the thread goes on; only the game thread's flush ends the tick (engine_sched the same)
+        if (current.get() != null) return;
+        frameFloor();
         endTick();
     }
 

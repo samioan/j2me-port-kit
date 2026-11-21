@@ -45,6 +45,12 @@ public final class J2Cpp {
         "int8_t", "int16_t", "int32_t", "int64_t", "main", "environ", "cdecl", "pascal", "huge"));
 
     final Set<String> emit = new LinkedHashSet<>();
+    // port.json lazy_init (-Dj2cpp.lazy): classes initialized on entering a constructor or static
+    // method, not by portClinitAll (their static initializer reads state the game sets up later)
+    static final Set<String> LAZY = new HashSet<>();
+    static {
+        for (String n : System.getProperty("j2cpp.lazy", "").split(",")) if (!n.trim().isEmpty()) LAZY.add(n.trim());
+    }
     // Class -> its fields in class-file order (-Dj2cpp.fieldOrder, j2pk translate): the order of the
     // state capture, the order EngineOracle fingerprints them in, whatever order the source declares.
     static final Map<String, List<String>> FIELD_ORDER = new HashMap<>();
@@ -98,21 +104,26 @@ public final class J2Cpp {
         task.analyze();
         List<JCClassDecl> classes = new ArrayList<>();
         for (JCCompilationUnit cu : cus)
-            for (JCTree def : cu.defs)
+            for (JCTree def : cu.defs) {
                 if (def instanceof JCClassDecl && j.emit.contains(((JCClassDecl) def).name.toString()))
                     classes.add((JCClassDecl) def);
+                if (def instanceof JCImport) IMPORTS.add(((JCImport) def).qualid.toString());
+            }
         if (classes.size() != j.emit.size()) throw new IllegalStateException("missing classes to emit");
         classes.sort(Comparator.comparingInt(c -> new ArrayList<>(j.emit).indexOf(c.name.toString())));
+        j.hostInterfaces(classes);
         // bases before derived classes (the header defines structs in this order)
         List<JCClassDecl> ordered = new ArrayList<>();
         while (ordered.size() < classes.size())
             for (JCClassDecl c : classes) {
                 if (ordered.contains(c)) continue;
-                Type s = c.sym.getSuperclass();
+                Type s = j.cppBase(c.sym);
                 boolean ready = s == null || !j.generated(s.tsym) || ordered.stream().anyMatch(o -> o.sym == s.tsym);
                 if (ready) ordered.add(c);
             }
         classes = ordered;
+        for (JCClassDecl c : classes) j.indexBodies(c);
+        j.findTwoPhase(classes);
         for (JCClassDecl c : classes) j.assignMethodNames(c, classes);
         CLASS_NAMES.addAll(j.emit);
         for (JCClassDecl c : classes) {
@@ -130,6 +141,9 @@ public final class J2Cpp {
     // ---------------------------------------------------------------- names and types
 
     static final Set<String> CLASS_NAMES = new HashSet<>();
+    /** The import declarations of the translated sources; OPTIONAL_APIS: package prefix, runtime header. */
+    static final Set<String> IMPORTS = new HashSet<>();
+    static final String[][] OPTIONAL_APIS = {{"com.mascotcapsule.micro3d.v3.", "micro3d.h"}, {"javax.microedition.m3g.", "m3g.h"}};
     /** Field names N that a class declares beside a field N_: where N needs mangling (a C++ word or a
      *  class name) it becomes N_x, not N_ (a field d beside a class d and a field d_ in one class). */
     static final Set<String> CLASHING = new HashSet<>();
@@ -183,10 +197,27 @@ public final class J2Cpp {
             String n = m.name.toString();
             if (n.equals("<init>")) continue;
             String name = safe(n);
-            if (sigs.get(n).size() > 1 || fields.contains(n) || emit.contains(n)) name = "m_" + n + "_" + sig(m);
+            // an override of a library class's method (InputStream.read(), read(byte[], int, int)) keeps
+            // its name: the runtime's virtual is called by that name, and C++ overloading tells the
+            // overloads apart
+            boolean libraryOverride = !m.sym.isStatic() && overridesLibrary(c.sym, m.sym);
+            if (!libraryOverride && (sigs.get(n).size() > 1 || fields.contains(n) || emit.contains(n))) name = "m_" + n + "_" + sig(m);
             if (m.sym.isStatic() && instanceSigs.contains(n + "/" + sig(m))) name = "s_" + n + "_" + sig(m);
             methodNames.put(m.sym, name);
         }
+    }
+
+    /** Whether m overrides (same name and parameter types) a method of a library class above c. */
+    boolean overridesLibrary(ClassSymbol c, MethodSymbol m) {
+        for (Type t = c.getSuperclass(); t != null && t.tsym instanceof ClassSymbol; t = ((ClassSymbol) t.tsym).getSuperclass()) {
+            ClassSymbol k = (ClassSymbol) t.tsym;
+            if (generated(k)) continue;
+            for (Symbol s : k.members().getSymbolsByName(m.name)) {
+                if (!(s instanceof MethodSymbol) || s.isStatic()) continue;
+                if (s.type.getParameterTypes().toString().equals(m.type.getParameterTypes().toString())) return true;
+            }
+        }
+        return false;
     }
 
     static String sig(JCMethodDecl m) {
@@ -204,14 +235,202 @@ public final class J2Cpp {
         while (!work.isEmpty()) {
             ClassSymbol k = work.pop();
             if (!out.add(k)) continue;
-            Type sup = k.getSuperclass();
+            Type sup = cppBase(k);
             if (sup != null && sup.tsym instanceof ClassSymbol && generated(sup.tsym)) work.add((ClassSymbol) sup.tsym);
             for (JCClassDecl o : all) {
-                Type s = o.sym.getSuperclass();
+                Type s = cppBase(o.sym);
                 if (s != null && s.tsym == k) work.add(o.sym);
             }
         }
         return out;
+    }
+
+    /** A constructor of a two-phase class (findTwoPhase): ctor_N runs super/this, the instance
+     *  initializers and the body on the fully built object; new_N allocates and runs it. */
+    void twoPhaseCtor(JCClassDecl c, JCMethodDecl m, List<JCVariableDecl> instanceInits) {
+        String name = ctorNames.get(m.sym);
+        line("void " + c.name + "::" + name + "(" + params(m) + ") {");
+        indent++;
+        boolean delegates = false, chained = false;
+        for (JCStatement s : m.body.stats) {
+            if (!isSuperOrThisCall(s)) continue;
+            JCMethodInvocation call = (JCMethodInvocation) ((JCExpressionStatement) s).expr;
+            chained = true;
+            Symbol target = TreeInfo.symbol(call.meth);
+            List<String> as = new ArrayList<>();
+            for (JCExpression a : call.args) as.add(expr(a));
+            if (TreeInfo.name(call.meth).contentEquals("this")) {
+                delegates = true;
+                line("this->" + c.name + "::" + ctorNames.get(target) + "(" + String.join(", ", as) + ");");
+            } else if (ctorNames.containsKey(target)) {
+                line("this->" + className(target.owner) + "::" + ctorNames.get(target) + "(" + String.join(", ", as) + ");");
+            }
+        }
+        if (!chained) {
+            Type sup = c.sym.getSuperclass();
+            String n = sup != null && generated(sup.tsym) ? noArgCtor(sup.tsym) : null;
+            if (n != null) line("this->" + className(sup.tsym) + "::" + n + "();");
+        }
+        if (LAZY.contains(c.name.toString())) line(c.name + "::clinit();");
+        if (!delegates) for (JCVariableDecl v : instanceInits) line("this->" + safe(v.name.toString()) + " = " + initExpr(v.init, v.sym.type) + ";");
+        for (JCStatement s : m.body.stats) if (!isSuperOrThisCall(s)) stmt(s);
+        indent--;
+        line("}");
+        line("");
+        if ((c.sym.flags() & Flags.ABSTRACT) == 0) {
+            List<String> ps = new ArrayList<>();
+            for (JCVariableDecl p : m.params) ps.add(safe(p.name.toString()));
+            line("Ref<" + c.name + "> " + c.name + "::new" + name.substring(4) + "(" + params(m) + ") {");
+            indent++;
+            line("Ref<" + c.name + "> self = jnew<" + c.name + ">();");
+            line("self->" + name + "(" + String.join(", ", ps) + ");");
+            line("return self;");
+            indent--;
+            line("}");
+            line("");
+        }
+    }
+
+    /** Game interfaces placed in the class tree (hostInterfaces): interface -> its implementers' common
+     *  superclass, which becomes the interface's C++ base. */
+    final Map<Symbol, Type> hosts = new HashMap<>();
+
+    /** A game interface I (extending no interface) whose direct implementers all have the same
+     *  superclass S and implement no other game interface sits between them in C++: struct I : S, and
+     *  each implementer derives from I (Galaxy on Fire: bb, br, cm extend aq and implement cq; o, bw
+     *  extend Object and implement db). Java's casts, instanceof and interface calls then work through
+     *  dynamic_cast and virtual calls. */
+    void hostInterfaces(List<JCClassDecl> classes) {
+        Map<Symbol, List<ClassSymbol>> impls = new LinkedHashMap<>();
+        for (JCClassDecl c : classes)
+            for (Type i : c.sym.getInterfaces())
+                if (generated(i.tsym)) impls.computeIfAbsent(i.tsym, k -> new ArrayList<>()).add(c.sym);
+        next:
+        for (Map.Entry<Symbol, List<ClassSymbol>> e : impls.entrySet()) {
+            if (!((ClassSymbol) e.getKey()).getInterfaces().isEmpty()) continue;
+            Type host = null;
+            for (ClassSymbol k : e.getValue()) {
+                if ((k.flags() & Flags.INTERFACE) != 0) continue next;
+                for (Type i : k.getInterfaces()) if (generated(i.tsym) && i.tsym != e.getKey()) continue next;
+                Type s = k.getSuperclass();
+                if (host == null) host = s;
+                else if (host.tsym != s.tsym) continue next;
+            }
+            if (host != null) hosts.put(e.getKey(), host);
+        }
+    }
+
+    /** The C++ base of c: its superclass, except around a game interface placed in the class tree
+     *  (hostInterfaces): the interface's base is its implementers' superclass and they derive from
+     *  it. Other uses of a game interface are not supported. */
+    Type cppBase(ClassSymbol c) {
+        Type sup = c.getSuperclass();
+        if ((c.flags() & Flags.INTERFACE) != 0) return hosts.getOrDefault(c, sup);
+        for (Type i : c.getInterfaces()) if (hosts.containsKey(i.tsym)) return i;
+        // an interface with implementers of different superclasses: those extending Object derive from it
+        boolean plain = sup == null || sup.getTag() != TypeTag.CLASS || sup.tsym.getQualifiedName().contentEquals("java.lang.Object");
+        if (plain && c.getInterfaces().size() == 1) {
+            Type i = c.getInterfaces().head;
+            if (generated(i.tsym) && ((ClassSymbol) i.tsym).getInterfaces().isEmpty()) return i;
+        }
+        return sup;
+    }
+
+    /** Classes built in two phases (findTwoPhase) and their constructors' names (ctor_0, ctor_1, ...). */
+    final Set<Symbol> twoPhase = new HashSet<>();
+    final Map<Symbol, String> ctorNames = new HashMap<>();
+
+    /** Java dispatches a virtual call in a constructor to the subclass's override, and a subclass field
+     *  the override sets keeps its value; a C++ constructor calls the base's version and then resets
+     *  the subclass's members. A class family where a constructor calls (directly or through methods
+     *  of this) a method some subclass overrides is built in two phases instead: the C++ constructor
+     *  only zeroes the fields, each Java constructor becomes ctor_N(...) and `new X(...)` becomes
+     *  X::new_N(...), which allocates and then runs ctor_N (Galaxy on Fire: ah's constructor calls
+     *  e(), which bp overrides to create its Camera). */
+    void findTwoPhase(List<JCClassDecl> classes) {
+        Map<Symbol, JCClassDecl> decls = new HashMap<>();
+        for (JCClassDecl c : classes) decls.put(c.sym, c);
+        for (JCClassDecl c : classes) {
+            if (twoPhase.contains(c.sym)) continue;
+            String culprit = null;
+            for (JCTree d : c.defs)
+                if (d instanceof JCMethodDecl && ((JCMethodDecl) d).name.contentEquals("<init>") && ((JCMethodDecl) d).body != null) {
+                    culprit = virtualCallOnThis(((JCMethodDecl) d).body, c.sym, classes, new HashSet<>());
+                    if (culprit != null) break;
+                }
+            if (culprit == null) continue;
+            Set<ClassSymbol> fam = family(c.sym, classes);
+            boolean ok = true;
+            for (ClassSymbol k : fam)
+                for (Type s = k.getSuperclass(); s != null && s.getTag() == TypeTag.CLASS; s = ((ClassSymbol) s.tsym).getSuperclass())
+                    if (!generated(s.tsym) && !s.tsym.getQualifiedName().contentEquals("java.lang.Object")) ok = false;
+            if (!ok) {
+                System.err.println("j2cpp: warning: " + c.name + "'s constructor calls " + culprit
+                                   + ", overridden in a subclass, but its family extends a library class; the base version runs");
+                continue;
+            }
+            twoPhase.addAll(fam);
+        }
+        for (Symbol k : twoPhase) {
+            JCClassDecl c = decls.get(k);
+            if (c == null) continue;
+            int i = 0;
+            for (JCTree d : c.defs)
+                if (d instanceof JCMethodDecl && ((JCMethodDecl) d).name.contentEquals("<init>")) ctorNames.put(((JCMethodDecl) d).sym, "ctor_" + i++);
+        }
+    }
+
+    /** The first call in `tree` (following calls on this into the class's own methods) to a method of
+     *  this that an emitted subclass of `self` overrides, or null. */
+    String virtualCallOnThis(JCTree tree, ClassSymbol self, List<JCClassDecl> classes, Set<Symbol> seen) {
+        String[] found = {null};
+        new TreeScanner() {
+            @Override public void visitApply(JCMethodInvocation inv) {
+                super.visitApply(inv);
+                if (found[0] != null) return;
+                boolean onThis = inv.meth instanceof JCIdent
+                    || (inv.meth instanceof JCFieldAccess && ((JCFieldAccess) inv.meth).selected instanceof JCIdent
+                        && ((JCIdent) ((JCFieldAccess) inv.meth).selected).name.contentEquals("this"));
+                Symbol s = TreeInfo.symbol(inv.meth);
+                if (!onThis || !(s instanceof MethodSymbol) || s.isStatic() || s.name.contentEquals("<init>")) return;
+                if ((s.flags() & (Flags.PRIVATE | Flags.FINAL)) == 0 && bodies.containsKey(s)) {
+                    String sg = sig(bodies.get(s));
+                    for (JCClassDecl k : classes) {
+                        if (k.sym == s.owner || !extendsClass(k.sym, s.owner) || !extendsClass(k.sym, self)) continue;
+                        for (JCTree d : k.defs)
+                            if (d instanceof JCMethodDecl && ((JCMethodDecl) d).name.contentEquals(s.name) && sig((JCMethodDecl) d).equals(sg)) {
+                                found[0] = s.owner.name + "." + s.name;
+                                return;
+                            }
+                    }
+                }
+                if (bodies.containsKey(s) && seen.add(s)) {
+                    String deeper = virtualCallOnThis(bodies.get(s).body, self, classes, seen);
+                    if (deeper != null) found[0] = deeper;
+                }
+            }
+        }.scan(tree);
+        return found[0];
+    }
+
+    /** The constructor ctor_N a two-phase class's constructor calls for super() without arguments. */
+    String noArgCtor(Symbol cls) {
+        for (Map.Entry<Symbol, String> e : ctorNames.entrySet())
+            if (e.getKey().owner == cls && ((MethodSymbol) e.getKey()).params().isEmpty()) return e.getValue();
+        return null;
+    }
+
+    /** Whether k is a, or extends a, by superclasses. */
+    static boolean extendsClass(ClassSymbol k, Symbol a) {
+        for (Type s = k.type; s != null && s.getTag() == TypeTag.CLASS; s = ((ClassSymbol) s.tsym).getSuperclass())
+            if (s.tsym == a) return true;
+        return false;
+    }
+
+    /** A game interface placed in the class tree on a class other than Object (hostInterfaces). */
+    boolean hosted(Symbol c) {
+        Type h = hosts.get(c);
+        return h != null && h.getTag() == TypeTag.CLASS && !h.tsym.getQualifiedName().contentEquals("java.lang.Object");
     }
 
     boolean generated(Symbol owner) {
@@ -259,6 +478,8 @@ public final class J2Cpp {
             case SHORT: return "jshort";
             case CHAR: return "jchar";
             case LONG: return "jlong";
+            case FLOAT: return "jfloat";
+            case DOUBLE: return "jdouble";
             case VOID: return "void";
             case ARRAY: return "Arr<" + type(((Type.ArrayType) t).elemtype) + ">";
             case CLASS: return "Ref<" + className(t.tsym) + ">";
@@ -274,7 +495,7 @@ public final class J2Cpp {
 
     static boolean isPrimitive(Type t) {
         switch (t.getTag()) {
-            case INT: case BOOLEAN: case BYTE: case SHORT: case CHAR: case LONG: return true;
+            case INT: case BOOLEAN: case BYTE: case SHORT: case CHAR: case LONG: case FLOAT: case DOUBLE: return true;
             default: return false;
         }
     }
@@ -295,11 +516,16 @@ public final class J2Cpp {
     String header(List<JCClassDecl> classes) {
         StringBuilder h = new StringBuilder();
         h.append("// Generated by kit/java/J2Cpp.java from the port sources. Do not edit; run j2pk translate.\n");
-        h.append("#pragma once\n#include \"jrt.h\"\n#include \"midp.h\"\n\nnamespace j2me {\n\n");
+        h.append("#pragma once\n#include \"jrt.h\"\n#include \"midp.h\"\n");
+        // optional APIs, by the packages the games import (runtime/micro3d.h: Mascot Capsule v3)
+        for (String[] api : OPTIONAL_APIS)
+            if (IMPORTS.stream().anyMatch(i -> i.startsWith(api[0]))) h.append("#include \"").append(api[1]).append("\"\n");
+        h.append("\nnamespace j2me {\n\n");
         for (JCClassDecl c : classes) h.append("struct ").append(c.name).append(";\n");
         h.append('\n');
         for (JCClassDecl c : classes) {
-            String base = c.extending == null ? "Object" : className(((JCExpression) c.extending).type.tsym);
+            Type baseType = cppBase(c.sym);
+            String base = baseType == null || baseType.tsym == null || baseType.getTag() != TypeTag.CLASS || baseType.tsym.getQualifiedName().contentEquals("java.lang.Object") ? "Object" : className(baseType.tsym);
             h.append("struct ").append(c.name).append(" : ").append(base).append(" {\n");
             for (JCTree d : c.defs) {
                 if (d instanceof JCVariableDecl) {
@@ -315,13 +541,20 @@ public final class J2Cpp {
                 JCMethodDecl m = (JCMethodDecl) d;
                 if (m.name.contentEquals("<init>")) {
                     hasCtor = true;
-                    h.append("   ").append(c.name).append('(').append(params(m)).append(");\n");
+                    if (twoPhase.contains(c.sym)) {
+                        h.append("   void ").append(ctorNames.get(m.sym)).append('(').append(params(m)).append(");\n");
+                        if ((c.sym.flags() & Flags.ABSTRACT) == 0)
+                            h.append("   static Ref<").append(c.name).append("> new").append(ctorNames.get(m.sym).substring(4)).append('(').append(params(m)).append(");\n");
+                    } else {
+                        h.append("   ").append(c.name).append('(').append(params(m)).append(");\n");
+                    }
                 } else {
                     h.append("   ").append(m.sym.isStatic() ? "static " : "virtual ").append(type(m.sym.getReturnType())).append(' ')
                         .append(methodName(m.sym)).append('(').append(params(m)).append(m.body == null ? ") = 0;\n" : ");\n");
                 }
             }
-            if (!hasCtor) h.append("   ").append(c.name).append("();\n");
+            if (hosted(c.sym)) h.append("   using ").append(base).append("::").append(base).append(";\n");
+            else if (!hasCtor || twoPhase.contains(c.sym)) h.append("   ").append(c.name).append("();\n");
             h.append("   static void clinit();\n");
             h.append("   static inline int clinitState_ = 0; // 0 not started, 1 running, 2 done (the JVM's)\n");
             h.append("   static void portDumpStatics(StateSink& sink);\n");
@@ -395,7 +628,10 @@ public final class J2Cpp {
             JCMethodDecl m = (JCMethodDecl) d;
             if (m.body == null) continue;  // abstract: pure virtual in the header
             tmpCounter = 0;
-            if (m.name.contentEquals("<init>")) {
+            if (m.name.contentEquals("<init>") && twoPhase.contains(c.sym)) {
+                hasCtor = true;
+                twoPhaseCtor(c, m, instanceInits);
+            } else if (m.name.contentEquals("<init>")) {
                 hasCtor = true;
                 boolean chained = false, delegates = false;
                 String init = "";
@@ -416,12 +652,15 @@ public final class J2Cpp {
                         if (!call.args.isEmpty()) {
                             List<String> as = new ArrayList<>();
                             for (JCExpression a : call.args) as.add(expr(a));
-                            init = " : " + className(TreeInfo.symbol(call.meth).owner) + "(" + String.join(", ", as) + ")";
+                            Type cb = cppBase(c.sym);
+                            Symbol owner = cb != null && hosts.containsKey(cb.tsym) ? cb.tsym : TreeInfo.symbol(call.meth).owner;
+                            init = " : " + className(owner) + "(" + String.join(", ", as) + ")";
                         }
                     }
                 }
                 line(c.name + "::" + c.name + "(" + params(m) + ")" + init + " {");
                 indent++;
+                if (LAZY.contains(c.name.toString())) line(c.name + "::clinit();");
                 if (!delegates) for (JCVariableDecl v : instanceInits) line("this->" + safe(v.name.toString()) + " = " + initExpr(v.init, v.sym.type) + ";");
                 for (JCStatement s : m.body.stats) if (!isSuperOrThisCall(s)) stmt(s);
                 indent--;
@@ -430,6 +669,7 @@ public final class J2Cpp {
                 line(type(m.sym.getReturnType()) + " " + c.name + "::" + methodName(m.sym) + "(" + params(m) + ") {");
                 indent++;
                 line("J2ME_CALL(\"" + c.name + "." + m.name + jvmDesc(m.sym.type) + "\");");
+                if (m.sym.isStatic() && LAZY.contains(c.name.toString())) line(c.name + "::clinit();");
                 // Java keeps the receiver alive for the whole call even if the last stored reference is cleared.
                 if (!m.sym.isStatic()) line("Ref<" + c.name + "> _self(this);");
                 for (JCStatement s : m.body.stats) stmt(s);
@@ -438,9 +678,15 @@ public final class J2Cpp {
             }
             line("");
         }
-        if (!hasCtor) {
+        if (twoPhase.contains(c.sym) && hasCtor) {
+            line(c.name + "::" + c.name + "() {");
+            line("}");
+            line("");
+        }
+        if (!hasCtor && !hosted(c.sym)) {
             line(c.name + "::" + c.name + "() {");
             indent++;
+            if (LAZY.contains(c.name.toString())) line(c.name + "::clinit();");
             for (JCVariableDecl v : instanceInits) line("this->" + safe(v.name.toString()) + " = " + initExpr(v.init, v.sym.type) + ";");
             indent--;
             line("}");
@@ -657,12 +903,31 @@ public final class J2Cpp {
             indent++;
             block(t.body);
             indent--;
-            for (JCCatch c : t.catchers) {
+            if (t.catchers.size() == 1) {
+                JCCatch c = t.catchers.get(0);
                 String ex = tmp("ex");
                 line("} catch (JavaThrow& " + ex + ") {");
                 indent++;
                 line(type(c.param.sym.type) + " " + safe(c.param.name.toString()) + " = jcaught<" + className(c.param.sym.type.tsym) + ">(" + ex + ");");
                 block(c.body);
+                indent--;
+            } else {
+                // several catch clauses: one C++ handler choosing the first clause whose type matches
+                // (jrt.h jcatches); the last takes the rest, as a single clause does
+                String ex = tmp("ex");
+                line("} catch (JavaThrow& " + ex + ") {");
+                indent++;
+                for (int i = 0; i < t.catchers.size(); i++) {
+                    JCCatch c = t.catchers.get(i);
+                    String cls = className(c.param.sym.type.tsym);
+                    boolean last = i == t.catchers.size() - 1;
+                    line((i == 0 ? "if (" : "} else if (") + (last ? "true" : "jcatches<" + cls + ">(" + ex + ")") + ") {");
+                    indent++;
+                    line(type(c.param.sym.type) + " " + safe(c.param.name.toString()) + " = jcaught<" + cls + ">(" + ex + ");");
+                    block(c.body);
+                    indent--;
+                }
+                line("}");
                 indent--;
             }
             line("}");
@@ -717,13 +982,57 @@ public final class J2Cpp {
         line("}");
     }
 
+    /** The game's method and constructor bodies, and each class's instance initializers (the code a
+     *  constructor runs besides its body), for initTriggers' walk through calls. */
+    final Map<Symbol, JCMethodDecl> bodies = new HashMap<>();
+    final Map<Symbol, List<JCTree>> instanceInitCode = new HashMap<>();
+    /** Per method or constructor: the game classes it touches, directly or through its calls. */
+    final Map<Symbol, java.util.LinkedHashSet<Symbol>> touchCache = new HashMap<>();
+
+    void indexBodies(JCClassDecl c) {
+        List<JCTree> inits = new ArrayList<>();
+        for (JCTree d : c.defs) {
+            if (d instanceof JCMethodDecl && ((JCMethodDecl) d).body != null) bodies.put(((JCMethodDecl) d).sym, (JCMethodDecl) d);
+            else if (d instanceof JCVariableDecl && !((JCVariableDecl) d).sym.isStatic() && ((JCVariableDecl) d).init != null) inits.add(((JCVariableDecl) d).init);
+            else if (d instanceof JCBlock && (((JCBlock) d).flags & Flags.STATIC) == 0) inits.add(d);
+        }
+        instanceInitCode.put(c.sym, inits);
+    }
+
     /** `Y::clinit();` for each other game class the static initializer code `tree` touches (static
-     *  field, static method, new), in order of first appearance: the JVM initializes it there. */
+     *  field, static method, new), in order of first appearance: the JVM initializes it there. The
+     *  code of the game's methods and constructors it calls counts too (the JVM initializes a class
+     *  the first time any code touches it): `a = new b_f()` whose constructor reads b_e.C initializes
+     *  b_e before that statement (Devil May Cry 4). */
     void initTriggers(Symbol self, JCTree tree) {
-        java.util.LinkedHashSet<String> classes = new java.util.LinkedHashSet<>();
+        java.util.LinkedHashSet<Symbol> touched = new java.util.LinkedHashSet<>();
+        touches(tree, touched, new HashSet<>());
+        for (Symbol k : touched) if (k != self) line(className(k) + "::clinit();");
+    }
+
+    /** The game classes `tree` touches, in execution order, following calls into game code. */
+    void touches(JCTree tree, java.util.LinkedHashSet<Symbol> out, Set<Symbol> visiting) {
         new TreeScanner() {
             void touch(Symbol owner) {
-                if (owner != null && owner != self && generated(owner)) classes.add(className(owner));
+                if (owner != null && generated(owner)) out.add(owner);
+            }
+            void enter(Symbol method) {
+                if (method == null || !bodies.containsKey(method) || visiting.contains(method)) return;
+                java.util.LinkedHashSet<Symbol> cached = touchCache.get(method);
+                if (cached == null) {
+                    visiting.add(method);
+                    cached = new java.util.LinkedHashSet<>();
+                    if (method.isConstructor()) {
+                        // the instance initializers run after the super() call; scanning them first only
+                        // matters when both touch an uninitialized class, which the order below keeps
+                        for (JCTree init : instanceInitCode.getOrDefault(method.owner, Collections.emptyList()))
+                            touches(init, cached, visiting);
+                    }
+                    touches(bodies.get(method).body, cached, visiting);
+                    visiting.remove(method);
+                    touchCache.put(method, cached);
+                }
+                out.addAll(cached);
             }
             @Override public void visitSelect(JCFieldAccess t) {
                 super.visitSelect(t);
@@ -732,14 +1041,18 @@ public final class J2Cpp {
             @Override public void visitIdent(JCIdent t) {
                 if (t.sym != null && t.sym.isStatic() && (t.sym.kind == Kinds.Kind.VAR || t.sym.kind == Kinds.Kind.MTH)) touch(t.sym.owner);
             }
+            @Override public void visitApply(JCMethodInvocation t) {
+                super.visitApply(t);
+                enter(TreeInfo.symbol(t.meth));
+            }
             @Override public void visitNewClass(JCNewClass t) {
                 super.visitNewClass(t);
                 if (t.type != null) touch(t.type.tsym);
+                enter(t.constructor);
             }
             @Override public void visitClassDef(JCClassDecl t) {}
             @Override public void visitLambda(JCLambda t) {}
         }.scan(tree);
-        for (String k : classes) line(k + "::clinit();");
     }
 
     /** A return, or a break/continue leaving the tree (one not inside a loop or switch of its own). */
@@ -956,12 +1269,51 @@ public final class J2Cpp {
                 long l = ((Number) v).longValue();
                 return l == Long.MIN_VALUE ? "(-INT64_C(9223372036854775807) - 1)" : "INT64_C(" + l + ")";
             }
+            case FLOAT: return floatLiteral(((Number) v).floatValue());
+            case DOUBLE: return doubleLiteral(((Number) v).doubleValue());
             case CLASS:
                 if (v instanceof String) return stringLiteral((String) v);
                 throw new IllegalStateException("constant " + v);
             default:
                 throw new IllegalStateException("constant type " + t);
         }
+    }
+
+    /** An exact C++ float constant: a hex literal, or the runtime's NaN / infinity helpers. */
+    static String floatLiteral(float f) {
+        if (Float.isNaN(f)) return "jfloat_nan()";
+        if (Float.isInfinite(f)) return f > 0 ? "jfloat_inf()" : "(-jfloat_inf())";
+        return "((jfloat)" + Float.toHexString(f) + "f)";
+    }
+
+    static String doubleLiteral(double d) {
+        if (Double.isNaN(d)) return "jdouble_nan()";
+        if (Double.isInfinite(d)) return d > 0 ? "jdouble_inf()" : "(-jdouble_inf())";
+        return "((jdouble)" + Double.toHexString(d) + ")";
+    }
+
+    static boolean isFloating(Type t) {
+        return t != null && (t.getTag() == TypeTag.FLOAT || t.getTag() == TypeTag.DOUBLE);
+    }
+
+    static boolean isIntegral(Type t) {
+        if (t == null) return false;
+        switch (t.getTag()) {
+            case INT: case BYTE: case SHORT: case CHAR: case LONG: return true;
+            default: return false;
+        }
+    }
+
+    /**
+     * A primitive conversion with Java semantics: floating to integral saturates and maps NaN to 0
+     * (f2i / f2l / d2i / d2l, then i2b / i2s / i2c), which a plain C++ cast leaves undefined.
+     */
+    String convert(Type to, Type from, String e) {
+        if (isFloating(from) && isIntegral(to)) {
+            String wide = to.getTag() == TypeTag.LONG ? "jf2l(" + e + ")" : "jf2i(" + e + ")";
+            return to.getTag() == TypeTag.LONG || to.getTag() == TypeTag.INT ? wide : "((" + type(to) + ")" + wide + ")";
+        }
+        return "((" + type(to) + ")(" + e + "))";
     }
 
     static String stringLiteral(String s) {
@@ -1053,8 +1405,11 @@ public final class J2Cpp {
             List<String> args = new ArrayList<>();
             for (JCExpression a : n.args) args.add(expr(a));
             String cls = className(n.type.tsym);
-            if (anyConflict(n.args)) return sequenced(args, names -> "jnew<" + cls + ">(" + String.join(", ", names) + ")");
-            return "jnew<" + cls + ">(" + String.join(", ", args) + ")";
+            // a two-phase class (findTwoPhase): its factory allocates and then runs the constructor
+            String make = twoPhase.contains(n.type.tsym) && ctorNames.containsKey(n.constructor)
+                ? cls + "::new" + ctorNames.get(n.constructor).substring(4) : "jnew<" + cls + ">";
+            if (anyConflict(n.args)) return sequenced(args, names -> make + "(" + String.join(", ", names) + ")");
+            return make + "(" + String.join(", ", args) + ")";
         }
         if (e instanceof JCNewArray) {
             JCNewArray n = (JCNewArray) e;
@@ -1066,7 +1421,7 @@ public final class J2Cpp {
         }
         if (e instanceof JCTypeCast) {
             JCTypeCast c = (JCTypeCast) e;
-            if (isPrimitive(c.type)) return "((" + type(c.type) + ")(" + expr(c.expr) + "))";
+            if (isPrimitive(c.type)) return convert(c.type, c.expr.type, expr(c.expr));
             return "jcast<" + type(c.type) + ">(" + expr(c.expr) + ")";
         }
         if (e instanceof JCConditional) {
@@ -1184,6 +1539,11 @@ public final class J2Cpp {
         boolean wide = result.getTag() == TypeTag.LONG;
         String bits = wide ? "64" : "32";
         String cast = wide ? "(jlong)" : "(jint)";
+        if (isFloating(result)) {
+            // IEEE arithmetic in the result type: no wrap helpers; x / 0 is an infinity or NaN; % is fmod
+            if (tag == JCTree.Tag.DIV) return "(" + a + " / " + b + ")";
+            if (tag == JCTree.Tag.MOD) return "((" + type(result) + ")std::fmod(" + a + ", " + b + "))";
+        }
         switch (tag) {
             case PLUS: return wrapBits(result) != null ? "jadd" + bits + "(" + a + ", " + b + ")" : "(" + a + " + " + b + ")";
             case MINUS: return wrapBits(result) != null ? "jsub" + bits + "(" + a + ", " + b + ")" : "(" + a + " - " + b + ")";
@@ -1271,7 +1631,7 @@ public final class J2Cpp {
         boolean safeDiv = nonZeroLiteral(a.rhs);
         java.util.function.BiFunction<String, String, String> compute = (cur, rhs) ->
             str ? "jcat(jstr(" + cur + "), jstr(" + rhs + "))"
-                : "(" + type(lt) + ")(" + apply(op, opType, cur, rhs, safeDiv) + ")";
+                : convert(lt, opType, apply(op, opType, cur, rhs, safeDiv));
         if (lhs instanceof JCArrayAccess) {
             JCArrayAccess aa = (JCArrayAccess) lhs;
             Fx target = fx(aa);

@@ -19,6 +19,22 @@ public final class Font {
                 List<String> lines = Files.readAllLines(Paths.get(path));
                 for (String line : lines) {
                     String[] p = line.trim().split(" ");
+                    if (p.length >= 3 && p[0].equals("X")) {
+                        // "X size style first:count:width ...": widths past the first 256 characters (those the
+                        // JAR can show, j2pk oracle font_chars); any other keeps '?''s width
+                        int key = Integer.parseInt(p[1]) * 8 + Integer.parseInt(p[2]);
+                        int[] m = METRICS.get(key);
+                        int[] full = new int[2 + 0x10000];
+                        java.util.Arrays.fill(full, m[2 + '?']);
+                        System.arraycopy(m, 0, full, 0, Math.min(m.length, full.length));
+                        for (int i = 3; i < p.length; i++) {
+                            String[] r = p[i].split(":");
+                            int first = Integer.parseInt(r[0]), count = Integer.parseInt(r[1]), w = Integer.parseInt(r[2]);
+                            for (int c = first; c < first + count; c++) full[2 + c] = w;
+                        }
+                        METRICS.put(key, full);
+                        continue;
+                    }
                     if (p.length < 4) continue;
                     int[] m = new int[p.length - 2];
                     for (int i = 2; i < p.length; i++) m[i - 2] = Integer.parseInt(p[i]);
@@ -44,7 +60,8 @@ public final class Font {
     public boolean isBold() { return (style & 1) != 0; }
     public int getHeight() { return m()[0]; }
     public int getBaselinePosition() { return m()[1]; }
-    public int charWidth(char c) { return c < 256 ? m()[2 + c] : m()[2 + '?']; }
+    /** Metrics files from before the BMP runs have the first 256 widths only; '?' stands for the rest. */
+    public int charWidth(char c) { int[] m = m(); return 2 + c < m.length ? m[2 + c] : m[2 + '?']; }
     public int charsWidth(char[] c, int o, int l) { int w = 0; for (int i = 0; i < l; i++) w += charWidth(c[o + i]); return w; }
     public int stringWidth(String s) { int w = 0; for (int i = 0; i < s.length(); i++) w += charWidth(s.charAt(i)); return w; }
     public int substringWidth(String s, int o, int l) { if (o < 0 || l < 0 || o + l > s.length()) throw new StringIndexOutOfBoundsException(); return stringWidth(s.substring(o, o + l)); }

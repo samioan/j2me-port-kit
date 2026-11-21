@@ -164,16 +164,18 @@ def main(port, argv) -> int:
                     out.parent.mkdir(parents=True, exist_ok=True)
                     out.write_bytes(oracle.rewrite_system(f.read_bytes()))
                 elif f.is_file() and src_dir == port.extracted and "META-INF" not in f.parts:
-                    (data / f.name).write_bytes(f.read_bytes())
+                    out = data / f.relative_to(src_dir)  # resources keep their folders, as in the oracle
+                    out.parent.mkdir(parents=True, exist_ok=True)
+                    out.write_bytes(f.read_bytes())
         oracle.copy_manifest(port.extracted, data)
+        oracle.flatten(port, java, orig, t)  # several packages: the names reference gave them
         # busy waits yield in both, as in the oracle and the translation (kit/java/SpinYield.java)
         for dest in (ref, orig):
             oracle.spin_yield(java, tool, dest, port.logs / f"bisect-spin-waits-{dest.name}.txt")
         props = {**oracle.oracle_props(port.oracle), **sc.SYS_PROPS}
         if port.checker.exists():
             fonts = t / "fonts.txt"
-            subprocess.run([str(port.checker), "--data", str(port.extracted), "--ticks", "0", "--font-metrics", str(fonts),
-                            "--quiet"], check=True)
+            oracle.font_metrics(port.checker, port.extracted, fonts, t)
             props["oracle.fonts"] = str(fonts)
         script = t / "script.txt"
         write_script(script, sc.scenario(a.seed, a.ticks))
@@ -187,7 +189,7 @@ def main(port, argv) -> int:
 
         def jvm_args(label):
             classes, spec = runs[label]
-            boot = sep.join([str(adapter), str(tool), str(classes)])
+            boot = sep.join([str(adapter), str(tool), str(classes), str(data)])  # oracle.py: resources in folders
             run_props = ref_props if label == "reference" else props
             return ["-Djava.awt.headless=true", *oracle.JVM_CHARSET, *[f"-D{k}={v}" for k, v in run_props.items()], f"-Doracle.names={spec}",
                     f"-Xbootclasspath/a:{boot}", f"--patch-module=java.base={data}"]

@@ -56,6 +56,8 @@ void start(std::int64_t randomSeed, bool) {
         return jinstanceof<PortCanvas>(r) || jinstanceof<PortMidlet>(r) || jinstanceof<TimerThread>(r);
     };
     config.recordPaint = [] { return inGameplay(); };
+    config.inputAtBlock = kInputAtBlock; // port.json oracle.input
+    config.frameMs = kFrameMs; // port.json oracle.frame_ms
     sched::install(config);
     sched::setInterpolation(g_options.interpolation);
     portClinitAll();
@@ -86,20 +88,22 @@ bool renderInterpolated(double alpha) { return g_started && sched::renderInterpo
 Frame frame() { return sched::frame(); }
 
 void keyPressed(int key) {
-    if (PortCanvas* c = g_started ? canvas() : nullptr) sched::deliver("keyPressed", [&] { c->keyPressed(key); });
+    if (PortCanvas* c = g_started ? canvas() : nullptr)
+        if (GameCanvas::keyEvent(c, key, true)) sched::deliver("keyPressed", [=] { c->keyPressed(key); });
 }
 void keyReleased(int key) {
-    if (PortCanvas* c = g_started ? canvas() : nullptr) sched::deliver("keyReleased", [&] { c->keyReleased(key); });
+    if (PortCanvas* c = g_started ? canvas() : nullptr)
+        if (GameCanvas::keyEvent(c, key, false)) sched::deliver("keyReleased", [=] { c->keyReleased(key); });
 }
 #if GAME_POINTER
 void pointerPressed(int x, int y) {
-    if (PortCanvas* c = g_started ? canvas() : nullptr) sched::deliver("pointerPressed", [&] { c->pointerPressed(x, y); });
+    if (PortCanvas* c = g_started ? canvas() : nullptr) sched::deliver("pointerPressed", [=] { c->pointerPressed(x, y); });
 }
 void pointerDragged(int x, int y) {
-    if (PortCanvas* c = g_started ? canvas() : nullptr) sched::deliver("pointerDragged", [&] { c->pointerDragged(x, y); });
+    if (PortCanvas* c = g_started ? canvas() : nullptr) sched::deliver("pointerDragged", [=] { c->pointerDragged(x, y); });
 }
 void pointerReleased(int x, int y) {
-    if (PortCanvas* c = g_started ? canvas() : nullptr) sched::deliver("pointerReleased", [&] { c->pointerReleased(x, y); });
+    if (PortCanvas* c = g_started ? canvas() : nullptr) sched::deliver("pointerReleased", [=] { c->pointerReleased(x, y); });
 }
 #endif
 void hideNotify() { if (PortCanvas* c = g_started ? canvas() : nullptr) { try { c->hideNotify(); } catch (JavaThrow&) {} } }

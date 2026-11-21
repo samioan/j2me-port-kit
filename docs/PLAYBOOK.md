@@ -196,6 +196,16 @@ Setup the oracle needs from the game, all in one place each:
 - `show_notify` (template default true): `showNotify` after `startApp` on both sides, as a phone
   does when `setCurrent` shows the canvas; games that start their thread there need it.
 - `state`: the glue's `gameState()` comes from it (`portState()` in gen/game_port.h).
+- `lazy_init` (top level, original class names): classes whose static initializer fails when run
+  at start because it reads state the game sets up later (Galaxy on Fire: `au` builds an effect
+  from `bv`'s registry). Neither side initializes them up front or fingerprints their statics;
+  J2Cpp initializes them on entering a constructor or static method, where the JVM would (a class
+  whose static fields other classes read directly is not a candidate). Find them all at once with
+  `Class.forName(name, true, null)` over `oracle.classes` on the oracle class path.
+- `frame_ms` (oracle block): a tick that ends with a paint lasts at least this many ms of game
+  clock, on both sides. For a loop that only sleeps a token 1-2 ms and times everything with
+  `currentTimeMillis` (Galaxy on Fire: 33); without it a 3 s logo takes 1500 ticks and the host
+  draws at 500 fps.
 
 The same on both sides by construction (no per-game entry):
 - class initialization as in the JVM: each `clinit()` runs once, after its superclass, and a static
@@ -214,6 +224,15 @@ The same on both sides by construction (no per-game entry):
 - the JAR's `/META-INF/MANIFEST.MF` is a resource (a game may read its own properties there).
 - J2Cpp translates `finally` (a scope guard, `jfinally`; not with return/break/continue inside it)
   and `this(...)` constructor chaining (a delegating constructor that skips the field initializers).
+- a constructor that calls a method of `this` a subclass overrides (directly or through other
+  methods of `this`) reaches the override with the subclass's fields kept, as in Java: J2Cpp builds
+  that class family in two phases (`ctor_N` / `new_N`, `findTwoPhase`; Galaxy on Fire's `ah` calls
+  `e()`, which `bp` overrides to make its Camera). A family that extends a library class cannot,
+  and J2Cpp warns.
+- a game interface whose implementers all have one superclass sits between them in C++ (`struct
+  cq : aq`, `struct bb : cq`), so casts, `instanceof` and calls through it work (`hostInterfaces`).
+  An interface whose implementers have different superclasses works only for those extending
+  Object; an interface extending another is not supported.
 
 Exit: `j2pk oracle` identical on all scenarios, gameplay states visited.
 

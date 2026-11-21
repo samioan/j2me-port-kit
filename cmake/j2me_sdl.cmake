@@ -52,7 +52,7 @@ function(_j2me_sdl_port DIR ROOT ID EXE TITLE WIDE)
   # ---- the engine: the generated classes on the kit runtime, and the headless checker
   file(GLOB GAME_GEN CONFIGURE_DEPENDS "${DIR}/gen/*.cpp")
   add_library(j2me_engine STATIC ${GAME_GEN} ${P_ENGINE_SOURCES}
-    ${KIT}/runtime/jrt.cpp ${KIT}/runtime/midp.cpp ${KIT}/runtime/inflate.cpp
+    ${KIT}/runtime/jrt.cpp ${KIT}/runtime/midp.cpp ${KIT}/runtime/micro3d.cpp ${KIT}/runtime/micro3d_render.cpp ${KIT}/runtime/m3g.cpp ${KIT}/runtime/m3g_render.cpp ${KIT}/runtime/inflate.cpp
     ${DIR}/engine/engine_glue.cpp ${KIT}/host/engine_sched.cpp ${KIT}/host/fiber.cpp ${KIT}/host/host_util.cpp ${KIT}/host/host_zip.cpp)
   target_include_directories(j2me_engine PUBLIC ${DIR}/engine ${DIR}/gen ${KIT}/runtime ${KIT}/host)
   if(EXISTS "${DIR}/gen/PortConfig.cpp")

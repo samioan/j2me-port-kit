@@ -226,7 +226,8 @@ def port_header(port) -> str:
     emitted = [names.get(c, c) for c in port.emit]
     sources = {n: (port.src / f"{n}.java").read_text(encoding="utf-8")
                for n in emitted if (port.src / f"{n}.java").exists()}
-    lines += [f"    {c}::clinit();" for c in clinit_order(emitted, sources)]
+    lazy = {names.get(c, c) for c in port.lazy_init}
+    lines += [f"    {c}::clinit();" for c in clinit_order(emitted, sources) if c not in lazy]
     clashing = clashing_fields(sources.values())
     # then the port's own classes (tools/port_java: PortConfig, PortMenu...), which read the game's
     port_classes = sorted(p.stem for p in (port.tools / "port_java").glob("*.java")
@@ -250,7 +251,12 @@ def port_header(port) -> str:
     lines += ["    (void)r;", "}"]
     lines += ["", "// port.json oracle.show_notify: call the canvas's showNotify after startApp, as the phone does",
               "// when setCurrent shows it (EngineOracle does the same).",
-              f"constexpr bool kShowNotifyAtStart = {'true' if o.get('show_notify') else 'false'};"]
+              f"constexpr bool kShowNotifyAtStart = {'true' if o.get('show_notify') else 'false'};",
+              "// port.json oracle.input \"block\": key and touch events run at the game thread's next",
+              "// sleep/yield, not at the tick start (sched::Config::inputAtBlock; EngineOracle the same).",
+              f"constexpr bool kInputAtBlock = {'true' if o.get('input') == 'block' else 'false'};",
+              "// port.json oracle.frame_ms: a painted tick lasts at least this many ms (sched::Config::frameMs).",
+              f"constexpr int kFrameMs = {int(o.get('frame_ms', 0))};"]
     if o.get("midlet") and o.get("canvas"):
         lines += ["", f"using PortMidlet = {names.get(o['midlet'], o['midlet'])};",
                   f"using PortCanvas = {names.get(o['canvas'], o['canvas'])};"]
@@ -345,7 +351,8 @@ def main(port, argv) -> int:
         staging = tmp / "gen"
         order = tmp / "field_order.txt"
         order.write_text(field_order(port, javatools.jdk_tool("javap")), encoding="utf-8")
-        run([java, *EXPORTS, f"-Dj2cpp.fieldOrder={order}", "-cp", tool, "J2Cpp", classpath, staging, emit,
+        lazy = ",".join(class_names(port).get(c, c) for c in port.lazy_init)
+        run([java, *EXPORTS, f"-Dj2cpp.fieldOrder={order}", f"-Dj2cpp.lazy={lazy}", "-cp", tool, "J2Cpp", classpath, staging, emit,
              *sorted(work.glob("*.java"))])
         (staging / "game_port.h").write_text(port_header(port), encoding="utf-8", newline="\n")
         changed, removed = sync_tree(staging, out)

@@ -38,9 +38,13 @@ DEFAULTS = {
     "exe": None,                        # the game's executable name (default: the id); the checker is <exe>_check
     "launcher": None,                   # the launcher's executable name (required by the build)
     "oracle": {},                       # EngineOracle's game description (kit/oracle/EngineOracle.java)
+    "lazy_init": [],                    # classes whose static initializer only works at first use (it reads
+                                        # state the game sets up later): not run at start on either side, not
+                                        # in the fingerprint's statics; J2Cpp runs it on entering a constructor
+                                        # or static method (their statics must be private to the class)
 }
 
-ORACLE_KEYS = {"classes", "object_classes", "midlet", "canvas", "state", "pointer", "stop_on_destroy", "threads", "show_notify", "ignore", "walk_canvas_objects"}
+ORACLE_KEYS = {"classes", "object_classes", "midlet", "canvas", "state", "pointer", "stop_on_destroy", "threads", "show_notify", "ignore", "walk_canvas_objects", "input", "frame_ms"}
 
 
 @dataclass
@@ -134,6 +138,10 @@ def load(root: Path | None = None) -> Port:
         raise SystemExit(f"port.json: unknown oracle key(s) {sorted(bad)}")
     if data.get("decompiler", "vineflower") not in ("vineflower", "sporeflower"):
         raise SystemExit(f"port.json: decompiler is \"vineflower\" or \"sporeflower\", not {data['decompiler']!r}")
+    lazy = set(data.get("lazy_init") or [])
+    if lazy and data.get("oracle", {}).get("classes"):
+        # the oracle initializes and fingerprints oracle.classes up front: never the lazy ones
+        data["oracle"] = {**data["oracle"], "classes": [c for c in data["oracle"]["classes"] if c not in lazy]}
     return Port(root=root, data=data)
 
 

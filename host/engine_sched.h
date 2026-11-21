@@ -9,6 +9,7 @@
 //   serviceRepaints()    paint now, then end the tick
 //   repaint()            paint at the next yield/sleep, then end the tick
 //   100 ms of clock without a paint also ends a tick, so the host keeps delivering input.
+//   Config::frameMs: a tick that ends with a paint lasts at least that long.
 //
 // A tick is one frame of the original; the host shows it after that much real time. Other threads
 // the game starts, by Config::threads (the oracle's oracle.threads, kit/oracle/EngineOracle.java):
@@ -47,6 +48,14 @@ struct Config {
     // the host sees landscape. The glue makes the screen portrait (ensureScreen(height, width)) and
     // sends touches as (portrait width - y, x) (port.json oracle.pointer "rotated").
     bool rotated = false;
+    // Key and touch events (deliver) wait for the game thread's next sleep or yield and run there,
+    // as a phone's event thread delivers them while the game waits, instead of at the tick start.
+    // For a game that clears its key latch right after painting (port.json oracle.input "block").
+    bool inputAtBlock = false;
+    // The phone's shortest frame in ms (port.json oracle.frame_ms; 0 = none): a tick that ends with a
+    // paint ends at least this long after the previous one, the time the handset spends drawing. For a
+    // game whose loop only sleeps a token 1-2 ms and times everything with currentTimeMillis.
+    jlong frameMs = 0;
 };
 
 constexpr jlong kClockStart = 1000000; // any value; games only use differences
@@ -69,6 +78,8 @@ void setInterpolation(bool on); // record paints for renderInterpolated (off dro
 bool renderInterpolated(double alpha);
 gameapi::Frame frame();
 // Delivers a host event to the game with the clock set, logging an uncaught Java exception.
+// Runs an event handler (key, touch) now, or with Config::inputAtBlock at the game thread's next
+// sleep/yield; `call` must then capture by value.
 void deliver(const char* what, const std::function<void()>& call);
 
 } // namespace j2me::sched

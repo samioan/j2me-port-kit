@@ -34,6 +34,8 @@ import org.objectweb.asm.tree.TableSwitchInsnNode;
  *
  * YIELD_OWNER is the class whose static yield()V is called (oracle/OracleThread after the oracle's
  * Thread rewrite). Prints one line per loop changed.
+ *
+ * It also sends Class.getResourceAsStream through oracle/OracleSyst.resource (see resources()).
  */
 public final class SpinYield {
     public static void main(String[] args) throws IOException {
@@ -48,6 +50,7 @@ public final class SpinYield {
             new ClassReader(Files.readAllBytes(f)).accept(cn, 0);
             int changed = 0;
             for (MethodNode m : cn.methods) changed += patch(cn.name, m, owner);
+            for (MethodNode m : cn.methods) changed += resources(m);
             if (changed == 0) continue;
             // No stack map frame for the appended block: the oracle and bisect load these classes
             // from the boot class path, which the JVM does not verify (j2pk bisect's javac output is
@@ -56,6 +59,27 @@ public final class SpinYield {
             cn.accept(cw);
             Files.write(f, cw.toByteArray());
         }
+    }
+
+    /**
+     * Class.getResourceAsStream(String) becomes oracle/OracleSyst.resource(Class, String): the same
+     * stack, and resources in folders are found (the oracle's java.base resources are only the root
+     * files). Not listed in the output: it does not change what the game does.
+     */
+    static int resources(MethodNode m) {
+        int n = 0;
+        for (AbstractInsnNode i = m.instructions.getFirst(), next; i != null; i = next) {
+            next = i.getNext();
+            if (!(i instanceof MethodInsnNode)) continue;
+            MethodInsnNode call = (MethodInsnNode) i;
+            if (call.getOpcode() == Opcodes.INVOKEVIRTUAL && call.owner.equals("java/lang/Class")
+                    && call.name.equals("getResourceAsStream") && call.desc.equals("(Ljava/lang/String;)Ljava/io/InputStream;")) {
+                m.instructions.set(call, new MethodInsnNode(Opcodes.INVOKESTATIC, "oracle/OracleSyst", "resource",
+                    "(Ljava/lang/Class;Ljava/lang/String;)Ljava/io/InputStream;", false));
+                n++;
+            }
+        }
+        return n;
     }
 
     static int patch(String cls, MethodNode m, String owner) {

@@ -148,6 +148,65 @@ def checker_pointer(port) -> list[str]:
     return ["--pointer", mode] if mode and mode != "rotated" else []
 
 
+MEDIA = {".png", ".jpg", ".gif", ".bmp", ".wav", ".mid", ".midi", ".amr", ".mp3", ".mmf", ".ott", ".aac"}
+
+
+def font_metrics(exe: Path, extracted: Path, fonts: Path, tmp: Path) -> None:
+    """The checker's font metrics for the oracle's Font (--font-metrics), with the widths of the
+    characters past the first 256 the JAR may show (--font-chars). A checker built before
+    --font-chars rejects it; it then gives the first 256 only, as before."""
+    base = [str(exe), "--data", str(extracted), "--ticks", "0", "--font-metrics", str(fonts), "--quiet"]
+    extra = font_chars(extracted, tmp / "font_chars.txt")
+    if extra and subprocess.run(base + extra, capture_output=True).returncode == 0:
+        return
+    subprocess.run(base, check=True)
+
+
+def font_chars(extracted: Path, out: Path) -> list:
+    """The checker's --font-chars arguments: [] when the JAR has no character past the first 256
+    (a checker built before the option then still works)."""
+    chars = font_char_set(extracted)
+    if not chars:
+        return []
+    out.write_text(" ".join(str(c) for c in sorted(chars)), encoding="ascii")
+    return ["--font-chars", str(out)]
+
+
+def font_char_set(extracted: Path) -> set:
+    """The characters past the first 256 the game may draw, for the checker's --font-chars: the UTF-8
+    sequences in every file but images and sounds (text is often length-prefixed UTF-8 inside a
+    binary file, Devil May Cry 4's .sce scenes; the class files' string constants decode alike), a
+    superset with some noise from binary data. The oracle's Font has widths for these; any other
+    character measures like '?' there."""
+    chars = set()
+    for f in extracted.rglob("*"):
+        if not f.is_file() or "META-INF" in f.parts or f.suffix.lower() in MEDIA:
+            continue
+        text = f.read_bytes().decode("utf-8", "ignore")
+        chars.update(ord(c) for c in text if 256 <= ord(c) < 0x10000 and not 0xD800 <= ord(c) < 0xE000)
+    return chars
+
+
+def flatten(port, java: Path, classes: Path, tmp: Path) -> None:
+    """A JAR whose classes span several packages: move them into the default package with the names
+    `j2pk reference` gave them (reference.flat_names; PrepareClasses --map, a pure ASM remap), so
+    port.json's class names find them. Nothing else in the class files changes."""
+    from .reference import PREPARE_SRC, flat_names
+    if not port.flatten_packages:
+        return
+    moves = flat_names(c.relative_to(classes).with_suffix("").as_posix() for c in classes.rglob("*.class"))
+    if not moves:
+        return
+    sep = ";" if sys.platform == "win32" else ":"
+    cp = sep.join(str(j) for j in javatools.asm())
+    prep = tmp / "prepare"
+    prep.mkdir()
+    subprocess.run([str(javatools.jdk_tool("javac")), "-nowarn", "-d", str(prep), "-cp", cp, str(PREPARE_SRC)], check=True)
+    (tmp / "moves.txt").write_text("".join(f"{a} {b}\n" for a, b in sorted(moves.items())), encoding="utf-8")
+    subprocess.run([str(java), "-cp", f"{cp}{sep}{prep}", "PrepareClasses", str(classes), str(classes),
+                    str(tmp / "flatten.txt"), "--map", str(tmp / "moves.txt")], check=True, stdout=subprocess.DEVNULL)
+
+
 def compiled_oracle(port) -> tuple[Path, Path]:
     """(adapter, tool) class folders, compiled once per version of their sources (javac twice costs
     about two seconds), in the tool cache."""
@@ -209,14 +268,19 @@ def main(port, argv) -> int:
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(rewrite_system(f.read_bytes()))
             elif f.is_file() and "META-INF" not in f.parts:
-                (data / f.name).write_bytes(f.read_bytes())
+                dest = data / f.relative_to(EXTRACTED)  # resources keep their folders (/d/s.bin, /data/3d/...)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(f.read_bytes())
         copy_manifest(EXTRACTED, data)
+        flatten(port, java, classes, tmp)
         spin_yield(java, tool, classes, port.logs / "oracle-spin-waits.txt")
         fonts = tmp / "fonts.txt"
-        subprocess.run([str(args.exe), "--data", str(EXTRACTED), "--ticks", "0", "--font-metrics", str(fonts), "--quiet"], check=True)
+        font_metrics(args.exe, EXTRACTED, fonts, tmp)
         # adapter first, so its API classes are found before nothing else; the game loads resources
-        # through Class.getResourceAsStream on bootstrap classes, i.e. as java.base resources
-        boot = sep.join([str(adapter), str(tool), str(classes)])
+        # through Class.getResourceAsStream on bootstrap classes, i.e. as java.base resources (root
+        # files), and through OracleSyst.resource (SpinYield's rewrite: files in folders too, from
+        # the data folder on the boot class path)
+        boot = sep.join([str(adapter), str(tool), str(classes), str(data)])
         props = [f"-D{k}={v}" for k, v in {**oracle_props(port.oracle), **SYS_PROPS}.items()] + [f"-Doracle.fonts={fonts}"]
         def paths(seed):
             script = args.script or tmp / f"script{seed}.txt"

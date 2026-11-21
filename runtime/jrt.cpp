@@ -1,4 +1,8 @@
 #include "jrt.h"
+
+#include <algorithm>
+#include <charconv>
+#include <limits>
 #include <chrono>
 #include <map>
 #include <thread>
@@ -50,6 +54,57 @@ Ref<String> jstr(jint v) { return jstr(std::to_string(v)); }
 Ref<String> jstr(jlong v) { return jstr(std::to_string(v)); }
 Ref<String> jstr(jchar v) { return jnew<String>(std::u16string(1, v)); }
 Ref<String> jstr(jboolean v) { return jstr(v ? u"true" : u"false"); }
+
+namespace {
+// Java's Float.toString / Double.toString (JDK 19 and later): the shortest decimal that rounds back to
+// the value (std::to_chars gives the same digits), plain between 1e-3 and 1e7, else d.dddE[-]n.
+template<class T> std::string javaFloating(T v) {
+    if (v != v) return "NaN";
+    if (v == std::numeric_limits<T>::infinity()) return "Infinity";
+    if (v == -std::numeric_limits<T>::infinity()) return "-Infinity";
+    if (v == 0) return std::signbit(v) ? "-0.0" : "0.0";
+    char buf[64];
+    const auto r = std::to_chars(buf, buf + sizeof buf, v, std::chars_format::scientific);
+    std::string text(buf, r.ptr);
+    const bool negative = text[0] == '-';
+    if (negative) text.erase(0, 1);
+    const std::size_t e = text.find('e');
+    const int exponent = std::atoi(text.c_str() + e + 1);
+    std::string digits;
+    for (std::size_t i = 0; i < e; ++i)
+        if (text[i] != '.') digits += text[i];
+    const double magnitude = std::fabs(static_cast<double>(v));
+    std::string out;
+    if (magnitude >= 1e-3 && magnitude < 1e7) {
+        const int point = exponent + 1;  // digits before the decimal point
+        if (point <= 0) out = "0." + std::string(static_cast<std::size_t>(-point), '0') + digits;
+        else if (point >= static_cast<int>(digits.size())) out = digits + std::string(static_cast<std::size_t>(point) - digits.size(), '0') + ".0";
+        else out = digits.substr(0, static_cast<std::size_t>(point)) + "." + digits.substr(static_cast<std::size_t>(point));
+    } else {
+        out = digits.substr(0, 1) + "." + (digits.size() > 1 ? digits.substr(1) : std::string("0")) + "E" + std::to_string(exponent);
+    }
+    return negative ? "-" + out : out;
+}
+
+template<class T> T parseFloating(const Ref<String>& s) {
+    if (s == nullptr) throwNullPointer();
+    std::string t = jutf8(s);
+    while (!t.empty() && static_cast<unsigned char>(t.back()) <= ' ') t.pop_back();
+    std::size_t start = 0;
+    while (start < t.size() && static_cast<unsigned char>(t[start]) <= ' ') ++start;
+    t = t.substr(start);
+    if (!t.empty() && (t.back() == 'f' || t.back() == 'F' || t.back() == 'd' || t.back() == 'D')) t.pop_back();
+    char* end = nullptr;
+    const double v = std::strtod(t.c_str(), &end);
+    if (t.empty() || end != t.c_str() + t.size()) throwJava("java.lang.NumberFormatException", t);
+    return static_cast<T>(v);
+}
+} // namespace
+
+Ref<String> jstr(jfloat v) { return jstr(javaFloating(v)); }
+Ref<String> jstr(jdouble v) { return jstr(javaFloating(v)); }
+jfloat Float::parseFloat(const Ref<String>& s) { return parseFloating<jfloat>(s); }
+jdouble Double::parseDouble(const Ref<String>& s) { return parseFloating<jdouble>(s); }
 Ref<String> jstr(std::nullptr_t) { return jstr(u"null"); }
 Ref<String> jcat(const Ref<String>& a, const Ref<String>& b) {
     static const std::u16string null = u"null";
@@ -99,6 +154,8 @@ Ref<String> String::valueOf(jint v) { return jstr(v); }
 Ref<String> String::valueOf(jlong v) { return jstr(v); }
 Ref<String> String::valueOf(jchar v) { return jstr(v); }
 Ref<String> String::valueOf(jboolean v) { return jstr(v); }
+Ref<String> String::valueOf(jfloat v) { return jstr(v); }
+Ref<String> String::valueOf(jdouble v) { return jstr(v); }
 Ref<String> String::valueOf(const Arr<jchar>& chars) {
     if (!chars.p) throwNullPointer();
     return jnew<String>(chars);
@@ -107,6 +164,11 @@ Ref<String> String::replace(jchar from, jchar to) {
     std::u16string r = s;
     for (auto& c : r) if (c == from) c = to;
     return jnew<String>(std::move(r));
+}
+Ref<String> String::concat(const Ref<String>& other) {
+    if (other == nullptr) throwNullPointer();
+    if (other->s.empty()) return Ref<String>(this);
+    return jstr(s + other->s);
 }
 Ref<String> String::trim() {
     std::size_t a = 0, b = s.size();
@@ -168,6 +230,27 @@ jboolean String::endsWith(const Ref<String>& suffix) {
 Arr<jbyte> String::getBytes() {
     Arr<jbyte> a = Arr<jbyte>::make(length());
     for (jint i = 0; i < length(); ++i) a[i] = static_cast<jbyte>(s[static_cast<std::size_t>(i)]);
+    return a;
+}
+Arr<jbyte> String::getBytes(const Ref<String>& encoding) {
+    if (!encoding.p) throwNullPointer();
+    std::u16string e = encoding->s;
+    for (auto& ch : e) if (ch >= u'a' && ch <= u'z') ch = static_cast<char16_t>(ch - 32);
+    if (e != u"UTF-8" && e != u"UTF8") return getBytes();
+    std::string out;
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        std::uint32_t c = s[i];
+        if (c >= 0xD800 && c < 0xDC00 && i + 1 < s.size() && s[i + 1] >= 0xDC00 && s[i + 1] < 0xE000)
+            c = 0x10000 + ((c - 0xD800) << 10) + (s[++i] - 0xDC00);
+        else if (c >= 0xD800 && c < 0xE000)
+            c = '?'; // an unpaired surrogate, as Java's encoder replaces it
+        if (c < 0x80) out += static_cast<char>(c);
+        else if (c < 0x800) { out += static_cast<char>(0xC0 | (c >> 6)); out += static_cast<char>(0x80 | (c & 0x3F)); }
+        else if (c < 0x10000) { out += static_cast<char>(0xE0 | (c >> 12)); out += static_cast<char>(0x80 | ((c >> 6) & 0x3F)); out += static_cast<char>(0x80 | (c & 0x3F)); }
+        else { out += static_cast<char>(0xF0 | (c >> 18)); out += static_cast<char>(0x80 | ((c >> 12) & 0x3F)); out += static_cast<char>(0x80 | ((c >> 6) & 0x3F)); out += static_cast<char>(0x80 | (c & 0x3F)); }
+    }
+    Arr<jbyte> a = Arr<jbyte>::make(static_cast<jint>(out.size()));
+    for (std::size_t i = 0; i < out.size(); ++i) a[static_cast<jint>(i)] = static_cast<jbyte>(out[i]);
     return a;
 }
 Arr<jchar> String::toCharArray() {
@@ -239,6 +322,12 @@ Ref<StringBuffer> StringBuffer::append(jint v) { return append(jstr(v)); }
 Ref<StringBuffer> StringBuffer::append(jlong v) { return append(jstr(v)); }
 Ref<StringBuffer> StringBuffer::append(jchar v) { s.push_back(v); return Ref<StringBuffer>(this); }
 Ref<StringBuffer> StringBuffer::append(jboolean v) { return append(jstr(v)); }
+Ref<StringBuffer> StringBuffer::append(jfloat v) { return append(jstr(v)); }
+Ref<StringBuffer> StringBuffer::append(jdouble v) { return append(jstr(v)); }
+Ref<StringBuffer> StringBuffer::reverse() {
+    std::reverse(s.begin(), s.end());
+    return Ref<StringBuffer>(this);
+}
 Ref<StringBuffer> StringBuffer::append(const Arr<jchar>& v) {
     if (!v.p) throwJava("java.lang.NullPointerException", "");
     s.append(reinterpret_cast<const char16_t*>(v.p->data), static_cast<std::size_t>(v.length()));

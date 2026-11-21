@@ -49,5 +49,9 @@ Measured with `kit/j2pk/new.py`'s `read_jar` on the JARs in the repos' `roms/` f
 - Since the kit's automatic fixes, every JAR in `pop roms` (the TES and R&C games that were
   hand-written engines included) reaches a compiling, narrowing-matched reference with no hand fix;
   approach 1 is worth trying first even for those families.
+- A canvas extending `javax.microedition.lcdui.game.GameCanvas`: the runtime and the oracle
+  adapter have it (`getGraphics`/`flushGraphics` on an off-screen buffer, `flushGraphics` ends the
+  tick like `serviceRepaints`; `getKeyStates` from the key events the glue reports with
+  `GameCanvas::keyEvent`). Devil May Cry (N80) uses it only as a Canvas.
 - Several threads or a `Runnable` besides the canvas: decide `threads` early
   (`oracle-triage.md`, step 4).

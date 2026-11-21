@@ -294,16 +294,17 @@ def flat_names(classes) -> dict:
     """{internal name: new name} putting every class of a JAR whose classes span several packages
     into the default package (Java source cannot reach the default package from a named one).
     A simple name used twice keeps it for the default-package class (or the first); the others
-    become their path with underscores (ngame/midlet/a -> ngame_midlet_a). {} for one package."""
+    become their path with underscores (ngame/midlet/a -> ngame_midlet_a). {} for one package.
+    Names are compared ignoring case: a/c and cg/C would be one file c.java on Windows and macOS."""
     classes = sorted(classes)
     if len({c.rsplit("/", 1)[0] if "/" in c else "" for c in classes}) < 2:
         return {}
-    taken = {c for c in classes if "/" not in c}
+    taken = {c.lower() for c in classes if "/" not in c}
     out = {}
     for c in sorted((c for c in classes if "/" in c), key=lambda c: (c.count("/"), c)):
         simple = c.rsplit("/", 1)[-1]
-        new = simple if simple not in taken else c.replace("/", "_")
-        taken.add(new)
+        new = simple if simple.lower() not in taken else c.replace("/", "_")
+        taken.add(new.lower())
         out[c] = new
     return out
 

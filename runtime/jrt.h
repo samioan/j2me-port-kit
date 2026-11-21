@@ -8,6 +8,7 @@
 #include <cstring>
 #include <exception>
 #include <initializer_list>
+#include <limits>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -26,6 +27,27 @@ typedef std::int16_t jshort;
 typedef std::int8_t jbyte;
 typedef char16_t jchar;
 typedef bool jboolean;
+typedef float jfloat;
+typedef double jdouble;
+
+// Java float/double (CLDC 1.1). The constants J2Cpp emits for NaN and the infinities, and the
+// float-to-integral conversions: saturating, NaN to 0 (f2i, f2l, d2i, d2l).
+inline jfloat jfloat_nan() { return std::numeric_limits<jfloat>::quiet_NaN(); }
+inline jfloat jfloat_inf() { return std::numeric_limits<jfloat>::infinity(); }
+inline jdouble jdouble_nan() { return std::numeric_limits<jdouble>::quiet_NaN(); }
+inline jdouble jdouble_inf() { return std::numeric_limits<jdouble>::infinity(); }
+inline jint jf2i(jdouble v) {
+    if (v != v) return 0;
+    if (v >= 2147483647.0) return 2147483647;
+    if (v <= -2147483648.0) return -2147483647 - 1;
+    return static_cast<jint>(v);
+}
+inline jlong jf2l(jdouble v) {
+    if (v != v) return 0;
+    if (v >= 9223372036854775807.0) return INT64_C(9223372036854775807);
+    if (v <= -9223372036854775808.0) return -INT64_C(9223372036854775807) - 1;
+    return static_cast<jlong>(v);
+}
 
 struct String;
 struct StringBuffer;
@@ -91,6 +113,7 @@ template<class T> struct Ref {
     void release() { if (p && --p->rc == 0) delete p; }
     T* get() const { return static_cast<T*>(p); }
     T* operator->() const { if (!p) throwNullPointer(); return static_cast<T*>(p); }
+    T& operator*() const { if (!p) throwNullPointer(); return *static_cast<T*>(p); }
     explicit operator bool() const { return p != nullptr; }
     static Ref adopt(T* raw) { Ref r; r.p = raw; return r; }
 };
@@ -119,12 +142,20 @@ template<class T> struct JArray : Object {
     ~JArray() override { delete[] data; }
 };
 
+// Java arrays of references are covariant (a String[] is an Object[]). Every Ref holds an Object*,
+// so JArray<Ref<V>> and JArray<Ref<U>> have the same layout and the wider view shares the array.
+template<class A, class B> struct CovariantRefs : std::false_type {};
+template<class U, class V> struct CovariantRefs<Ref<U>, Ref<V>>
+    : std::bool_constant<!std::is_same<U, V>::value && std::is_convertible<V*, U*>::value> {};
+
 template<class T> struct Arr {
     typedef T elem_type;
     JArray<T>* p;
     constexpr Arr() : p(nullptr) {}
     constexpr Arr(std::nullptr_t) : p(nullptr) {}
     Arr(const Arr& o) : p(o.p) { if (p) ++p->rc; }
+    template<class E, class = std::enable_if_t<CovariantRefs<T, E>::value>>
+    Arr(const Arr<E>& o) : p(reinterpret_cast<JArray<T>*>(o.p)) { if (p) ++p->rc; }
     Arr(Arr&& o) noexcept : p(o.p) { o.p = nullptr; }
     ~Arr() { release(); }
     Arr& operator=(const Arr& o) {
@@ -285,16 +316,20 @@ struct String : Object {
     static Ref<String> valueOf(jlong v);
     static Ref<String> valueOf(jchar v);
     static Ref<String> valueOf(jboolean v);
+    static Ref<String> valueOf(jfloat v);
+    static Ref<String> valueOf(jdouble v);
     static Ref<String> valueOf(const Arr<jchar>& chars);
     template<class T> static Ref<String> valueOf(const Ref<T>& v);
     Ref<String> replace(jchar from, jchar to);
     Ref<String> trim();
+    Ref<String> concat(const Ref<String>& other);
     Ref<String> toUpperCase();
     Ref<String> toLowerCase();
     jint compareTo(const Ref<String>& other);
     jboolean startsWith(const Ref<String>& prefix);
     jboolean endsWith(const Ref<String>& suffix);
     Arr<jbyte> getBytes();
+    Arr<jbyte> getBytes(const Ref<String>& encoding); // UTF-8, else ISO-8859-1 like getBytes()
     Arr<jchar> toCharArray();
     void getChars(jint srcBegin, jint srcEnd, const Arr<jchar>& dst, jint dstBegin);
     jint hashCode() override;
@@ -311,6 +346,8 @@ Ref<String> jstr(jint v);
 Ref<String> jstr(jlong v);
 Ref<String> jstr(jchar v);
 Ref<String> jstr(jboolean v);
+Ref<String> jstr(jfloat v);   // Java's Float.toString / Double.toString (shortest round-trip digits)
+Ref<String> jstr(jdouble v);
 Ref<String> jstr(std::nullptr_t);
 template<class T> inline Ref<String> jstr(const Ref<T>& v);
 Ref<String> jcat(const Ref<String>& a, const Ref<String>& b);
@@ -332,6 +369,10 @@ struct StringBuffer : Object {
     Ref<StringBuffer> append(jlong v);
     Ref<StringBuffer> append(jchar v);
     Ref<StringBuffer> append(jboolean v);
+    Ref<StringBuffer> append(jfloat v);
+    Ref<StringBuffer> append(jdouble v);
+    // append(Object) of an array: Java's "[L...;@hash" has no stable value; a fixed text
+    template<class T> Ref<StringBuffer> append(const Arr<T>&) { return append(jstr(std::string("[array]"))); }
     Ref<StringBuffer> append(const Arr<jchar>& v);
     Ref<StringBuffer> append(const Arr<jchar>& v, jint offset, jint len);
     // append(Object): its toString(), "null" for null
@@ -341,6 +382,7 @@ struct StringBuffer : Object {
     Ref<StringBuffer> insert(jint at, jchar v);
     Ref<StringBuffer> insert(jint at, jint v);
     Ref<StringBuffer> deleteCharAt(jint at);
+    Ref<StringBuffer> reverse();
     Ref<StringBuffer> delete_(jint from, jint to);
     void setLength(jint n);
     jint length() { return static_cast<jint>(s.size()); }
@@ -369,6 +411,10 @@ struct RuntimeException : Exception {
 struct IOException : Exception {
     IOException() { kind = "java.io.IOException"; }
     explicit IOException(const Ref<String>& m) : Exception(m) { kind = "java.io.IOException"; }
+};
+struct UnsupportedEncodingException : IOException {
+    UnsupportedEncodingException() { kind = "java.io.UnsupportedEncodingException"; }
+    explicit UnsupportedEncodingException(const Ref<String>& m) : IOException(m) { kind = "java.io.UnsupportedEncodingException"; }
 };
 struct EOFException : IOException {
     EOFException() { kind = "java.io.EOFException"; }
@@ -411,6 +457,14 @@ struct OutOfMemoryError : Error {
     OutOfMemoryError() { kind = "java.lang.OutOfMemoryError"; }
     explicit OutOfMemoryError(const Ref<String>& m) : Error(m) { kind = "java.lang.OutOfMemoryError"; }
 };
+struct NoClassDefFoundError : Error {
+    NoClassDefFoundError() { kind = "java.lang.NoClassDefFoundError"; }
+    explicit NoClassDefFoundError(const Ref<String>& m) : Error(m) { kind = "java.lang.NoClassDefFoundError"; }
+};
+struct ClassNotFoundException : Exception {
+    ClassNotFoundException() { kind = "java.lang.ClassNotFoundException"; }
+    explicit ClassNotFoundException(const Ref<String>& m) : Exception(m) { kind = "java.lang.ClassNotFoundException"; }
+};
 struct InterruptedException : Exception {
     InterruptedException() { kind = "java.lang.InterruptedException"; }
     explicit InterruptedException(const Ref<String>& m) : Exception(m) { kind = "java.lang.InterruptedException"; }
@@ -421,6 +475,16 @@ struct JavaThrow {
     template<class T> explicit JavaThrow(const Ref<T>& e) : ex(e) {}
 };
 template<class T> inline Ref<T> jcaught(JavaThrow& t) { return Ref<T>(static_cast<T*>(t.ex.get())); }
+// Whether `catch (T e)` takes this exception, for a try with several catch clauses (J2Cpp tests each
+// but the last, which takes the rest as a single catch clause always has). The runtime raises its own
+// exceptions as RuntimeException with the Java class name in `kind`, so that name is compared too.
+template<class T> inline bool jcatches(JavaThrow& t) {
+    Throwable* e = t.ex.get();
+    if (e == nullptr) return false;
+    if (dynamic_cast<T*>(e) != nullptr) return true;
+    static const std::string name = T().kind;
+    return name == e->kind;
+}
 [[noreturn]] void throwJava(const char* kind, const std::string& message);
 
 // A Java finally block (J2Cpp: `auto _finN = jfinally([&] { ... });` before the try): runs when the
@@ -472,8 +536,75 @@ struct Long : Object {
     static Ref<String> toString(jlong v) { return jstr(v); }
 };
 
+struct Boolean : Object {
+    jboolean value;
+    explicit Boolean(jboolean v) : value(v) {}
+    jboolean booleanValue() { return value; }
+    jint hashCode() override { return value ? 1231 : 1237; }
+    jboolean equals(const Ref<Object>& other) override {
+        Boolean* o = dynamic_cast<Boolean*>(other.p);
+        return o != nullptr && o->value == value;
+    }
+    Ref<String> toString() override { return jstr(value); }
+};
+
+struct Float : Object {
+    static constexpr jfloat MAX_VALUE = 3.4028235e38f, MIN_VALUE = 1.4e-45f;
+    static jint floatToIntBits(jfloat v) {
+        if (v != v) return 0x7fc00000;
+        jint b;
+        std::memcpy(&b, &v, 4);
+        return b;
+    }
+    static jint floatToRawIntBits(jfloat v) { jint b; std::memcpy(&b, &v, 4); return b; }
+    static jfloat intBitsToFloat(jint b) { jfloat v; std::memcpy(&v, &b, 4); return v; }
+    static jboolean isNaN(jfloat v) { return v != v; }
+    static jboolean isInfinite(jfloat v) { return v == jfloat_inf() || v == -jfloat_inf(); }
+    static Ref<String> toString(jfloat v) { return jstr(v); }
+    static jfloat parseFloat(const Ref<String>& s);
+};
+struct Double : Object {
+    static constexpr jdouble MAX_VALUE = 1.7976931348623157e308, MIN_VALUE = 4.9e-324;
+    static jlong doubleToLongBits(jdouble v) {
+        if (v != v) return INT64_C(0x7ff8000000000000);
+        jlong b;
+        std::memcpy(&b, &v, 8);
+        return b;
+    }
+    static jlong doubleToRawLongBits(jdouble v) { jlong b; std::memcpy(&b, &v, 8); return b; }
+    static jdouble longBitsToDouble(jlong b) { jdouble v; std::memcpy(&v, &b, 8); return v; }
+    static jboolean isNaN(jdouble v) { return v != v; }
+    static jboolean isInfinite(jdouble v) { return v == jdouble_inf() || v == -jdouble_inf(); }
+    static Ref<String> toString(jdouble v) { return jstr(v); }
+    static jdouble parseDouble(const Ref<String>& s);
+};
+
 struct Math {
     static jint abs(jint v) { return v < 0 ? static_cast<jint>(0u - static_cast<std::uint32_t>(v)) : v; }
+    // CLDC 1.1 floating point (Java's min/max: NaN wins, -0.0 is less than 0.0)
+    static jfloat abs(jfloat v) { return v <= 0.0f ? 0.0f - v : v; }
+    static jdouble abs(jdouble v) { return v <= 0.0 ? 0.0 - v : v; }
+    static jfloat min(jfloat a, jfloat b) { return fmin(a, b); }
+    static jfloat max(jfloat a, jfloat b) { return fmax(a, b); }
+    static jdouble min(jdouble a, jdouble b) { return fmin(a, b); }
+    static jdouble max(jdouble a, jdouble b) { return fmax(a, b); }
+    static jdouble floor(jdouble v) { return std::floor(v); }
+    static jdouble ceil(jdouble v) { return std::ceil(v); }
+    static jdouble sin(jdouble v) { return std::sin(v); }
+    static jdouble cos(jdouble v) { return std::cos(v); }
+    static jdouble tan(jdouble v) { return std::tan(v); }
+    static jdouble toRadians(jdouble v) { return v / 180.0 * 3.141592653589793; }
+    static jdouble toDegrees(jdouble v) { return v * 180.0 / 3.141592653589793; }
+    template<class T> static T fmin(T a, T b) {
+        if (a != a) return a;
+        if (a == 0 && b == 0) return std::signbit(a) ? a : b;
+        return a <= b ? a : b;
+    }
+    template<class T> static T fmax(T a, T b) {
+        if (a != a) return a;
+        if (a == 0 && b == 0) return std::signbit(a) ? b : a;
+        return a >= b ? a : b;
+    }
     static jlong abs(jlong v) { return v < 0 ? static_cast<jlong>(0ull - static_cast<std::uint64_t>(v)) : v; }
     static jint min(jint a, jint b) { return a < b ? a : b; }
     static jlong min(jlong a, jlong b) { return a < b ? a : b; }
@@ -481,7 +612,7 @@ struct Math {
     static jlong max(jlong a, jlong b) { return a > b ? a : b; }
     // CLDC 1.1. The game only truncates it to int; a negative argument (NaN in Java, which (int)
     // turns into 0) returns 0.
-    static double sqrt(double v) { return v >= 0 ? std::sqrt(v) : 0.0; }
+    static double sqrt(double v) { return std::sqrt(v); }  // NaN below 0, as Java (jf2i makes (int) of it 0)
 };
 
 struct PrintStream : Object {
@@ -504,6 +635,8 @@ struct System {
     static jlong currentTimeMillis();
     static Ref<String> getProperty(const Ref<String>& key);
     static void gc() {}
+    // MIDP: a MIDlet may not exit the VM (System.exit throws SecurityException)
+    static void exit(jint) { throwJava("java.lang.SecurityException", "System.exit"); }
     template<class A, class B> static void arraycopy(const A& src, jint srcPos, const B& dst, jint dstPos, jint n) {
         if (!src.p || !dst.p) throwNullPointer();
         using S = typename A::elem_type;
@@ -748,6 +881,12 @@ struct DataOutputStream : OutputStream {
 
 struct Class : Object {
     Ref<InputStream> getResourceAsStream(const Ref<String>& name);
+    // Games use it only to reach getResourceAsStream (Galaxy on Fire: Class.forName("java.lang.Class")),
+    // whose resources do not depend on the class.
+    static Ref<Class> forName(const Ref<String>& name) {
+        if (name == nullptr) throwNullPointer();
+        return jnew<Class>();
+    }
 };
 
 // ---------------------------------------------------------------- state capture
@@ -768,6 +907,19 @@ struct StateSink {
     static std::uint64_t value(jbyte v) { return static_cast<std::uint64_t>(static_cast<std::int64_t>(v)); }
     static std::uint64_t value(jchar v) { return static_cast<std::uint64_t>(v); }
     static std::uint64_t value(jboolean v) { return v ? 1 : 0; }
+    // the oracle's Float.floatToIntBits / Double.doubleToLongBits (one NaN)
+    static std::uint64_t value(jfloat v) {
+        std::uint32_t bits;
+        std::memcpy(&bits, &v, 4);
+        if (v != v) bits = 0x7fc00000u;
+        return bits;
+    }
+    static std::uint64_t value(jdouble v) {
+        std::uint64_t bits;
+        std::memcpy(&bits, &v, 8);
+        if (v != v) bits = 0x7ff8000000000000ull;
+        return bits;
+    }
     static std::uint64_t value(const Ref<String>& v) {
         if (!v.p) return 0;
         std::uint64_t h = mix(kSeed, v.get()->s.size());
