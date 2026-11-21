@@ -64,13 +64,14 @@ void start(std::int64_t randomSeed, bool) {
 #endif
     sched::ensureScreen(g_options.screenWidth, kBaseHeight);
     (void)randomSeed; // the game seeds java.util.Random from the (deterministic) game clock
-    g_midlet = jnew<PortMidlet>();
     try {
+        g_midlet = jnew<PortMidlet>(); // the constructor may load data (Tomb Raider) and throw without it
         g_midlet->startApp(); // creates the canvas, starts the game thread, setCurrent
         if (kShowNotifyAtStart)
             if (PortCanvas* c = canvas()) c->showNotify(); // setCurrent shows it (port.json oracle.show_notify)
     } catch (JavaThrow& e) {
         hostLog("startApp: " + jutf8(e.ex->toString()));
+        if (g_midlet == nullptr) g_quit = true; // the MIDlet could not be created: a phone would not launch it
     }
     sched::startGameFiber();
 }
