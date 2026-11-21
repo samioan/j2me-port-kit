@@ -27,6 +27,8 @@ the last `j2pk verify` result, what is open. An agent starting work reads this f
 - `engine_glue.cpp`: font sizes, which Runnables exist (config.run), inGameplay().
 - `tools/scenarios.py`: a boot sequence that reaches gameplay.
 - `launcher/assets/`: real banner and icon (the generated ones are placeholders).
+- Linux / macOS / PS Vita (optional, kit/docs/references/linux-macos-vita.md): `j2pk desktop`,
+  `j2pk vita`; port.json `vita_title_id` and `<id>/port/vita/sce_sys` LiveArea images before sharing a VPK.
 - Android (optional, kit/docs/references/android.md): `j2pk android`; the touch buttons
   (`game_input.h` GAME_TOUCH_BUTTONS); `android/app/build.gradle` applicationId and release key.
 

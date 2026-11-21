@@ -1,0 +1,32 @@
+@TITLE@ - unofficial port for Linux and macOS
+================================================================
+
+This package contains no game data. You need your own copy of the J2ME game
+"@TITLE@" (a .jar file).
+
+Starting
+--------
+Run @EXE@ (macOS: open the .app). It looks for the JAR:
+  1. given with --jar FILE
+  2. next to the program (macOS: next to the .app)
+  3. in its user folder (run "@EXE@ --help" to see where), or the one chosen last time
+and otherwise asks for it with a file chooser (Linux: zenity or kdialog).
+The JAR is checked; another build with the same resources is offered with a warning.
+
+Press F1 in the game for the controls. Settings are in the game's menu (PC OPTIONS).
+Gamepads work like Xbox controllers (A bottom, B right, X left, Y top).
+
+Needs
+-----
+Linux: SDL2 and FreeType (Debian/Ubuntu: sudo apt install libsdl2-2.0-0 libfreetype6),
+and a TrueType font (DejaVu Sans, Liberation Sans or Noto Sans; most systems have one).
+macOS: the .app carries its libraries when it was packaged with dylibbundler; otherwise
+brew install sdl2 freetype.
+
+Files
+-----
+Settings and saves live in the user folder (Linux ~/.local/share/..., macOS
+~/Library/Application Support/...). A settings.ini next to the program takes precedence.
+Run the game with --help for the command line options.
+
+bin/@EXE@_check is the project's verification tool; it is not needed to play.

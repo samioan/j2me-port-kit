@@ -297,6 +297,18 @@ details, what the generated code needs from Clang, and dual-screen handhelds.
 
 Exit: the APK starts, imports the JAR, plays with touch and a gamepad in both orientations.
 
+### Linux, macOS, PS Vita
+
+The same `port/CMakeLists.txt` builds the SDL2 host (`kit/host/sdl`, `kit/cmake/j2me_sdl.cmake`)
+with any non-Windows toolchain: `j2pk desktop [--package]` on Linux or macOS (on Windows it runs
+in WSL and makes a Linux build), `j2pk vita [--with-jar]` with VitaSDK. Music plays on the kit's
+software synthesizer, fonts come from FreeType, settings and options pages are the shared ones.
+[references/linux-macos-vita.md](references/linux-macos-vita.md) has the dependencies, where
+files go, the Vita's title id, LiveArea images and font, and what is verified.
+
+Exit: `j2pk desktop` builds and its tests pass; the game starts with the JAR and plays with a
+keyboard and a gamepad. Vita: the VPK installs, finds the JAR in `ux0:data/<folder>/` and plays.
+
 ## 6. Release
 
 Real launcher art (`launcher/assets`, nothing from the game), README, `build_dist.bat`, CI green,

@@ -1,7 +1,7 @@
 // The platform-independent half of a game host: settings and settings.ini, the in-game PC OPTIONS
 // pages (runtime/midp.h's hostSetting* hooks), and the input layer that turns keyboard, gamepad and
-// touch sources into phone key presses. host_win32.cpp and android/host_android.cpp are the
-// platform halves: windows, presentation, audio, files, and the platform:: hooks below.
+// touch sources into phone key presses. host_win32.cpp, android/host_android.cpp and sdl/host_sdl.cpp
+// (Linux, macOS, PS Vita) are the platform halves: windows, presentation, audio, files, and the platform:: hooks below.
 //
 // Input smoothing (the CONTROLS page), from the Prince of Persia ports:
 // - NEWEST DIRECTION: of two opposite directions held at once the newest wins; the older one is

@@ -1,5 +1,6 @@
 # The build of a translated J2ME port, shared by every game: include this from <id>/port/CMakeLists.txt
-# after project() and call add_j2me_port(). Names come from the repo's port.json:
+# after project() and call add_j2me_port(). On Windows (MSVC) the Win32 host and the launcher; with
+# any other toolchain (Linux, macOS, the VitaSDK) the SDL2 host of j2me_sdl.cmake. Names come from the repo's port.json:
 #   exe       the game's executable (default: the id); its headless checker is <exe>_check
 #   launcher  the launcher's executable name, what a player opens
 #   wide_width  the width the data-free test also runs at (optional)
@@ -26,6 +27,10 @@ set(GAME_UPDATE_TAG_PREFIX "v" CACHE STRING "Release tag prefix")
 # At file level: include(CTest) inside a function registers no tests.
 include(CTest)
 get_filename_component(J2ME_KIT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
+if(NOT VITA AND CMAKE_CXX_COMPILER MATCHES "arm-vita-eabi")
+  set(VITA TRUE)
+endif()
+include("${CMAKE_CURRENT_LIST_DIR}/j2me_sdl.cmake")
 
 function(_j2me_json out json key default)
   string(JSON value ERROR_VARIABLE missing GET "${json}" ${key})
@@ -50,7 +55,10 @@ function(add_j2me_port)
     message(FATAL_ERROR "port.json: \"launcher\" (the launcher's executable name) is required")
   endif()
   if(NOT WIN32)
-    message(FATAL_ERROR "The host is Win32. Configure with the Windows MSVC toolchain.")
+    # Linux, macOS, PS Vita: the SDL2 host (j2me_sdl.cmake), no launcher.
+    string(JSON TITLE GET "${PORT_JSON}" title)
+    _j2me_sdl_port("${DIR}" "${ROOT}" "${ID}" "${EXE}" "${TITLE}" "${WIDE}")
+    return()
   endif()
 
   # The reference Java translated to C++ (gen/, written by j2pk translate) on the kit's Java/MIDP

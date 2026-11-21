@@ -33,7 +33,8 @@ bool parseNokiaTone(const std::vector<std::uint8_t>& data, MidiSong& out, std::s
 // (Android's MediaPlayer).
 std::vector<std::uint8_t> writeMidiFile(const MidiSong& song);
 
-// The Windows player (midiOut). Other hosts play writeMidiFile's output themselves.
+// The Windows player (midiOut). Android plays writeMidiFile's output with MediaPlayer; the SDL host
+// renders songs with host/soft_synth.h.
 class MidiPlayer {
 public:
     MidiPlayer();
