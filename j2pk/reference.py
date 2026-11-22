@@ -641,6 +641,16 @@ def apply_fixes(port, texts: dict) -> None:
         fx.apply(texts)
 
 
+def runtime_class_clashes(names_text: str) -> list[str]:
+    """New class names in names.map that the C++ runtime already defines in namespace j2me (Galaxy
+    on Fire's bitmap font named `Font` met the runtime's lcdui Font)."""
+    runtime = set()
+    for h in (KIT / "runtime").glob("*.h"):
+        runtime |= set(re.findall(r"^(?:struct|class) (\w+)\b(?!;)", h.read_text(encoding="utf-8"), re.M))
+    wanted = [p[2] for p in (l.split() for l in names_text.splitlines()) if len(p) == 3 and p[0] == "class"]
+    return sorted({n for n in wanted if n in runtime})
+
+
 def main(port, argv) -> int:
     jar = port.jar_path
     if "--jar" in argv:
@@ -660,6 +670,11 @@ def main(port, argv) -> int:
     vf = javatools.vineflower() if port.decompiler == "vineflower" else None
     sep = ";" if sys.platform == "win32" else ":"
     names = port.docs / "names.map"
+    taken = runtime_class_clashes(names.read_text(encoding="utf-8") if names.exists() else "")
+    if taken:
+        print("names.map: these class names are the C++ runtime's own (j2me::" + ", j2me::".join(taken)
+              + "); the translated engine would not compile. Choose others.", file=sys.stderr)
+        return 1
     with tempfile.TemporaryDirectory(prefix=f"{port.id}_ref_") as tmp:
         tmp = Path(tmp)
         classes, raw, renamed, tool = tmp / "classes", tmp / "raw", tmp / "renamed", tmp / "tool"
@@ -708,6 +723,10 @@ def main(port, argv) -> int:
         shutil.copytree(classes, prepared)
         merged = tmp / "names.map"
         auto = auto_names(classes, javap, port.typecode_class_prefix)
+        # names.map's own line for a member wins (ChRenamer keeps the last line per key)
+        own = {tuple(l.split()[:2]) for l in names.read_text(encoding="utf-8").splitlines()
+               if len(l.split()) == 3 and not l.startswith("#")}
+        auto = [l for l in auto if tuple(l.split()[:2]) not in own]
         merged.write_text(names.read_text(encoding="utf-8") + "\n# automatic (build_reference.auto_names)\n" + "\n".join(auto) + "\n", encoding="utf-8")
         if auto:
             print(f"renamed {len(auto)} same-named members by type", flush=True)

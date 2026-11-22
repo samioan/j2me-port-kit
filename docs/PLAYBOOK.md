@@ -114,6 +114,10 @@ bytecode. Fix each in `tools/fixes.py` with its bytecode evidence; never edit `s
 Same-named fields (obfuscators reuse `a` for every type) and return-type-only overloads are renamed
 automatically (`a_i`, `a_Ai`, `a_z`: name + type code). Rename the main classes in `names.map` once
 you know them (canvas, MIDlet, sprite, sound, tables); `port.json` keeps the JAR's class names.
+A same-named field is renamed by its descriptor key (`field ak.a:Lbk; screenManager`, the key as
+`<id>/analysis/names.merged.map` lists it); a `names.map` line wins over the automatic one. A class
+name the C++ runtime already has in `namespace j2me` (`Font`, `Image`, `Sprite`, ...) stops
+`j2pk reference` (Galaxy on Fire's bitmap font is `BitmapFont`).
 
 `j2pk narrowing` recompiles `src` and compares each method's narrowing casts and call targets with
 the original class files. Every new finding is either a fix or an accepted line with a reason.
