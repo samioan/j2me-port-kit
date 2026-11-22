@@ -386,7 +386,15 @@ void segmentMatrix(const SegmentAnim& s, float frame, float* out) {
     out[11] = t.z;
 }
 
-int targetWidth(Graphics3D& g) { return g.target->target != nullptr ? g.target->target->getWidth() : 240; }
+// The width the projection is scaled to: the phone's screen width when drawing into the screen (the
+// port's screen image is as tall as the canvas but widened to the window), otherwise the image's own.
+// The game centres its 3D view in the original layout, so the widened screen must not zoom it.
+int targetWidth(Graphics3D& g) {
+    if (g.target == nullptr || g.target->target == nullptr) return hostCanvasWidth();
+    const Ref<Image>& image = g.target->target;
+    if (image->getHeight() == hostCanvasHeight() && image->getWidth() > hostCanvasWidth()) return hostCanvasWidth();
+    return image->getWidth();
+}
 
 // Projects a view-space point; false behind the near plane.
 bool project(const FigureLayout& L, Graphics3D& g, const V3& p, jint x, jint y, ScreenVertex& out) {
