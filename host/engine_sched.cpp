@@ -2,6 +2,7 @@
 // the service-thread models).
 #include "engine_sched.h"
 #include "fiber.h"
+#include "hd3d.h"
 
 #include <algorithm>
 
@@ -96,12 +97,15 @@ void paintNow(Canvas* canvas) {
         g_nextBase = g_screen->pixels;
         recorderStart(g_graphics.get());
     }
+    // HD 3D (hd3d.h): the paint's 3D flushes into the screen, for a host that draws them at its resolution
+    hd3d::beginPaint(g_config.rotated ? nullptr : g_graphics.get());
     try {
         canvas->paint(g_graphics);
     } catch (JavaThrow& e) {
         // On the phone paint runs on the event thread; an exception there does not reach the game thread.
         hostLog("uncaught in paint: " + jutf8(e.ex->toString()));
     }
+    hd3d::endPaint(*g_screen.get());
     if (g_recording) {
         recorderFinish();
         g_base.swap(g_nextBase);

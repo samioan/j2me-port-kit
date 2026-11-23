@@ -3,6 +3,7 @@
 // game reads are the oracle's ActionTable.walk, mirrored in parseMotion), so this file has no Java
 // counterpart; the formats are documented where they are read.
 #include "micro3d.h"
+#include "hd3d.h"
 
 #include <algorithm>
 #include <array>
@@ -279,6 +280,8 @@ std::shared_ptr<Motion> parseMotion(const std::vector<std::uint8_t>& d, std::vec
 
 // 8-bit palettized BMP (bottom-up rows, 4-byte aligned).
 void decodeTexture(Texture& t, const std::vector<std::uint8_t>& d) {
+    static std::uint64_t serials = 0;
+    t.serial = ++serials;
     if (d.size() < 54 || d[0] != 'B' || d[1] != 'M') bad("not a BMP texture");
     Reader r{d, 10};
     const std::uint32_t offset = r.u32();
@@ -652,6 +655,37 @@ void drawPending(Graphics3D& g) {
         if ((a.blend != 0) != (b.blend != 0)) return a.blend == 0;
         return a.blend != 0 && a.depth > b.depth;
     });
+    // HD 3D (hd3d.h): the same triangles, in the same order, for a host that draws them at its resolution
+    const bool hd = !tris.empty() && hd3d::capturing(&target);
+    if (hd) {
+        hd3d::Flush& f = hd3d::beginFlush(*target.target, target.clipX, target.clipY, target.clipW, target.clipH);
+        f.vertices.reserve(tris.size() * 3);
+        const float tx = static_cast<float>(target.tx), ty = static_cast<float>(target.ty);
+        for (const Triangle& t : tris) {
+            int texture = -1;
+            if (t.tex != nullptr && t.tex->width > 0) {
+                hd3d::TextureView view;
+                view.serial = t.tex->serial;
+                view.width = t.tex->width;
+                view.height = t.tex->height;
+                view.index = t.tex->index.data();
+                view.palette = t.tex->palette;
+                texture = hd3d::addTexture(const_cast<Texture*>(t.tex), view);
+            }
+            const bool colorKey = texture >= 0 && t.colorKey;
+            if (f.batches.empty() || f.batches.back().texture != texture || f.batches.back().blend != t.blend || f.batches.back().colorKey != colorKey) {
+                hd3d::Batch b;
+                b.first = static_cast<std::uint32_t>(f.vertices.size());
+                b.texture = texture;
+                b.blend = t.blend;
+                b.colorKey = colorKey;
+                f.batches.push_back(b);
+            }
+            for (const ScreenVertex& v : t.p)
+                f.vertices.push_back({v.x + tx, v.y + ty, std::max(1.0f, v.z), v.u, v.v, v.light, t.color});
+            f.batches.back().count += 3;
+        }
+    }
     std::vector<float> depth(static_cast<std::size_t>(target.target->width) * static_cast<std::size_t>(target.target->height), 0.0f);
     float minX = 1e9f, minY = 1e9f, maxX = -1e9f, maxY = -1e9f;
     for (const Triangle& t : tris) {
@@ -669,6 +703,7 @@ void drawPending(Graphics3D& g) {
         const jint y1 = std::min(target.clipY + target.clipH, static_cast<jint>(std::ceil(maxY)) + target.ty + 1);
         recordPixels(target, x0, y0, x1 - x0, y1 - y0);
     }
+    if (hd) hd3d::endFlush(*target.target);
     tris.clear();
     g.pending->keep.clear();
 }

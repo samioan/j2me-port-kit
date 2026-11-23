@@ -60,6 +60,8 @@ struct Settings {
     bool interpolation = true;
     bool integerScale = false;
     bool smooth = false;      // bilinear-like stretch instead of nearest neighbour
+    int resolution3d = 0;     // HD 3D (a GPU host): 0 the window's resolution, 1 the original, 2..4 that multiple
+    int antialias = 4;        // HD 3D multisampling: 0 off, 2, 4, 8
     bool showFps = false;
     bool pauseUnfocused = true; // like the phone: losing focus suspends the game and opens its pause menu
     int windowScale = 2;
@@ -105,6 +107,9 @@ void touchLayoutChanged();             // mobile: settings.touchLayout or the si
 
 extern Settings g_settings;
 extern int g_logicalWidth;
+// The host draws the game's 3D on the GPU (runtime/hd3d.h) and the game has drawn 3D: the DISPLAY
+// page offers 3D RESOLUTION and ANTI-ALIASING. Set by the platform half.
+extern bool g_hd3dOffered;
 
 void defaultBindings(Settings& s);
 bool parseSettings(const std::string& text, Settings& s);

@@ -108,6 +108,7 @@ struct ActionTable : Object {
 struct Texture : Object {
     bool forModel = false;
     jint width = 0, height = 0;
+    std::uint64_t serial = 0;             // unique per decoded texture (hd3d.h: a host's GPU copy)
     std::vector<std::uint8_t> index;      // 8-bit palette indices, top row first
     std::uint32_t palette[256] = {};      // 0xAARRGGBB
     Texture(const Arr<jbyte>& b, jboolean isForModel);

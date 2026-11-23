@@ -8,6 +8,8 @@
 #include "host_core.h"
 #include "host_midi.h"
 #include "host_util.h"
+#include "hd3d.h"
+#include "win32_d3d11.h"
 
 #include <windows.h>
 #include <commdlg.h>
@@ -107,6 +109,7 @@ bool g_active = true;
 std::vector<std::string> g_log;
 std::multimap<long long, std::pair<bool, int>> g_autoplay; // tick -> (press, phone key): scripted input for automated runs
 long long g_tickCount = 0;
+std::multimap<long long, std::wstring> g_shots; // --shot TICK FILE: the presented picture after that tick (Direct3D only)
 
 double now() {
     static LARGE_INTEGER freq = [] { LARGE_INTEGER f; QueryPerformanceFrequency(&f); return f; }();
@@ -472,13 +475,26 @@ void present(HDC dc) {
         g_backH = ch;
     }
     gameapi::Frame f = gameapi::frame();
-    PatBlt(g_backDc, 0, 0, cw, ch, BLACKNESS);
     if (f.pixels && f.width > 0) {
         double scale = std::min(static_cast<double>(cw) / f.width, static_cast<double>(ch) / f.height);
         if (g_settings.integerScale && scale >= 1.0) scale = std::floor(scale);
         const int dw = std::max(1, static_cast<int>(f.width * scale + 0.5)), dh = std::max(1, static_cast<int>(f.height * scale + 0.5));
-        const int dx = (cw - dw) / 2, dy = (ch - dh) / 2;
-        g_picX = dx, g_picY = dy, g_picW = dw, g_picH = dh, g_frameW = f.width, g_frameH = f.height;
+        g_picX = (cw - dw) / 2, g_picY = (ch - dh) / 2, g_picW = dw, g_picH = dh, g_frameW = f.width, g_frameH = f.height;
+    }
+    if (d3d::ready()) {
+        d3d::Picture picture;
+        if (f.pixels && f.width > 0) picture = {g_picX, g_picY, g_picW, g_picH};
+        d3d::PresentOptions options;
+        options.smooth = g_settings.smooth;
+        options.resolution3d = g_settings.resolution3d;
+        options.antialias = g_settings.antialias;
+        if (d3d::present(f, picture, options, widen(overlayText()))) return;
+        j2me::hd3d::setEnabled(false);
+        overlay("Direct3D stopped working: the picture is drawn with GDI now (the 3D at the original resolution)");
+    }
+    PatBlt(g_backDc, 0, 0, cw, ch, BLACKNESS);
+    if (f.pixels && f.width > 0) {
+        const int dx = g_picX, dy = g_picY, dw = g_picW, dh = g_picH;
         BITMAPINFO bi = {};
         bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
         bi.bmiHeader.biWidth = f.width;
@@ -640,6 +656,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         else if (a == L"--no-focus-pause") noFocusPause = true;
         else if (a == L"--log") logArg = value();
         else if (a == L"--original-menus") noOptionsMenu = true;
+        else if (a == L"--shot") { const long long t = _wtoi64(value().c_str()); g_shots.emplace(t, value()); }
         else if (a == L"--autoplay") {
             // "<tick> <+|-> <phone key code>" lines, the same format the checker uses
             std::vector<std::uint8_t> bytes;
@@ -699,6 +716,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
                                rc.right - rc.left, rc.bottom - rc.top, nullptr, nullptr, instance, nullptr);
     if (!g_window) return 1;
 
+    {
+        std::string error;
+        if (!d3d::init(g_window, error)) {
+            d3d::shutdown();
+            g_log.push_back("Direct3D 11: " + error + "; drawing with GDI");
+        }
+    }
+
     RECT client;
     GetClientRect(g_window, &client);
     g_logicalWidth = widthForArea(client.right, client.bottom);
@@ -728,6 +753,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         }
         if (g_quit) break;
         pollGamepad();
+        j2me::hd3d::setEnabled(d3d::ready() && g_settings.resolution3d != 1);
+        g_hd3dOffered = d3d::ready() && j2me::hd3d::used();
         const double t = now();
         double dt = t - last;
         last = t;
@@ -754,6 +781,22 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         bool draw = freshTick;
         if (interpolate) draw = gameapi::renderInterpolated(std::clamp(accumulator / kTick, 0.0, 1.0)) || freshTick;
         if (draw) {
+            if (freshTick) {
+                // --shot: the presented picture, and beside it the screen image the game drew (.screen.ppm)
+                auto shots = g_shots.equal_range(g_tickCount);
+                for (auto it = shots.first; it != shots.second; ++it) {
+                    d3d::requestShot(it->second);
+                    const gameapi::Frame f = gameapi::frame();
+                    std::string ppm = "P6\n" + std::to_string(f.width) + " " + std::to_string(f.height) + "\n255\n";
+                    for (int i = 0; i < f.width * f.height; ++i) {
+                        ppm.push_back(static_cast<char>(f.pixels[i] >> 16));
+                        ppm.push_back(static_cast<char>(f.pixels[i] >> 8));
+                        ppm.push_back(static_cast<char>(f.pixels[i]));
+                    }
+                    writeFile(it->second + L".screen.ppm", ppm.data(), ppm.size());
+                }
+                g_shots.erase(shots.first, shots.second);
+            }
             HDC dc = GetDC(g_window);
             present(dc);
             ReleaseDC(g_window, dc);
@@ -781,6 +824,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         while (cap > 0 && g_active && now() < std::min(nextFrame, last + untilTick)) YieldProcessor();
     }
     timeEndPeriod(1);
+    j2me::hd3d::setEnabled(false);
+    d3d::shutdown();
     gameapi::shutdown();
     g_music.stop();
     g_music.flushLog();

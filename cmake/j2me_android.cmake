@@ -21,7 +21,7 @@ function(add_j2me_android PORT)
 
   file(GLOB GAME_GEN CONFIGURE_DEPENDS "${PORT}/gen/*.cpp")
   add_library(j2megame SHARED ${GAME_GEN}
-    ${KIT}/runtime/jrt.cpp ${KIT}/runtime/midp.cpp ${KIT}/runtime/micro3d.cpp ${KIT}/runtime/micro3d_render.cpp ${KIT}/runtime/m3g.cpp ${KIT}/runtime/m3g_render.cpp ${KIT}/runtime/inflate.cpp ${KIT}/runtime/host_midi.cpp
+    ${KIT}/runtime/jrt.cpp ${KIT}/runtime/midp.cpp ${KIT}/runtime/micro3d.cpp ${KIT}/runtime/micro3d_render.cpp ${KIT}/runtime/hd3d.cpp ${KIT}/runtime/m3g.cpp ${KIT}/runtime/m3g_render.cpp ${KIT}/runtime/inflate.cpp ${KIT}/runtime/host_midi.cpp
     ${PORT}/engine/engine_glue.cpp ${KIT}/host/engine_sched.cpp ${KIT}/host/fiber.cpp
     ${KIT}/host/host_util.cpp ${KIT}/host/host_zip.cpp ${KIT}/host/host_core.cpp ${KIT}/host/touch_controls.cpp
     ${KIT}/host/android/host_android.cpp)

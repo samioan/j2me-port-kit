@@ -66,17 +66,17 @@ function(add_j2me_port)
   # original class files by j2pk oracle.
   file(GLOB GAME_GEN CONFIGURE_DEPENDS "${DIR}/gen/*.cpp")
   add_library(j2me_engine STATIC ${GAME_GEN} ${P_ENGINE_SOURCES}
-    ${KIT}/runtime/jrt.cpp ${KIT}/runtime/midp.cpp ${KIT}/runtime/micro3d.cpp ${KIT}/runtime/micro3d_render.cpp ${KIT}/runtime/m3g.cpp ${KIT}/runtime/m3g_render.cpp ${KIT}/runtime/inflate.cpp
+    ${KIT}/runtime/jrt.cpp ${KIT}/runtime/midp.cpp ${KIT}/runtime/micro3d.cpp ${KIT}/runtime/micro3d_render.cpp ${KIT}/runtime/hd3d.cpp ${KIT}/runtime/m3g.cpp ${KIT}/runtime/m3g_render.cpp ${KIT}/runtime/inflate.cpp
     engine/engine_glue.cpp ${KIT}/host/engine_sched.cpp ${KIT}/host/fiber.cpp ${KIT}/host/host_util.cpp ${KIT}/host/host_zip.cpp)
   target_include_directories(j2me_engine PUBLIC engine gen ${KIT}/runtime ${KIT}/host)
   if(EXISTS "${DIR}/gen/PortConfig.cpp")
     target_compile_definitions(j2me_engine PUBLIC GAME_PORT_BUILD)
   endif()
   target_link_libraries(j2me_engine PUBLIC gdi32)
-  add_executable(j2me_game WIN32 ${KIT}/host/host_win32.cpp ${KIT}/host/host_core.cpp ${KIT}/runtime/host_midi.cpp ${P_HOST_SOURCES})
+  add_executable(j2me_game WIN32 ${KIT}/host/host_win32.cpp ${KIT}/host/win32_d3d11.cpp ${KIT}/host/host_core.cpp ${KIT}/runtime/host_midi.cpp ${P_HOST_SOURCES})
   set_target_properties(j2me_game PROPERTIES OUTPUT_NAME "${EXE}")
   target_compile_definitions(j2me_game PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
-  target_link_libraries(j2me_game PRIVATE j2me_engine user32 gdi32 shell32 winmm comdlg32 ole32)
+  target_link_libraries(j2me_game PRIVATE j2me_engine user32 gdi32 shell32 winmm comdlg32 ole32 d3d11 dxgi)
   add_executable(j2me_check ${KIT}/host/engine_check.cpp)
   set_target_properties(j2me_check PROPERTIES OUTPUT_NAME "${EXE}_check")
   target_link_libraries(j2me_check PRIVATE j2me_engine dbghelp)
@@ -128,6 +128,13 @@ function(add_j2me_port)
       target_compile_options(host_input_test PRIVATE /W4 /utf-8)
     endif()
     add_test(NAME host_input COMMAND host_input_test)
+    # HD 3D capture (runtime/hd3d.h): what a GPU host composes, and the screen image unchanged by it.
+    add_executable(hd3d_test ${KIT}/tests/hd3d_test.cpp)
+    target_link_libraries(hd3d_test PRIVATE j2me_engine)
+    if(MSVC)
+      target_compile_options(hd3d_test PRIVATE /W4 /utf-8)
+    endif()
+    add_test(NAME hd3d_capture COMMAND hd3d_test)
   endif()
 
   # Package layout: the launcher at the top, the game and its checker in bin/ (what

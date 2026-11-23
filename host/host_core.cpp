@@ -13,6 +13,7 @@ namespace j2mehost {
 
 Settings g_settings;
 int g_logicalWidth = kBaseW;
+bool g_hd3dOffered = false;
 
 namespace {
 std::string g_overlay;
@@ -120,6 +121,8 @@ bool parseSettings(const std::string& text, Settings& s) {
         else if (key == "interpolation") s.interpolation = toInt(value) != 0;
         else if (key == "integer_scale") s.integerScale = toInt(value) != 0;
         else if (key == "smooth") s.smooth = toInt(value) != 0;
+        else if (key == "resolution_3d") s.resolution3d = lv == "NATIVE" ? 0 : lv == "ORIGINAL" ? 1 : std::clamp(toInt(value), 2, 4);
+        else if (key == "antialiasing") { const int a = toInt(value); s.antialias = a >= 8 ? 8 : a >= 4 ? 4 : a >= 2 ? 2 : 0; }
         else if (key == "orientation") s.orientation = lv == "LANDSCAPE" ? OrientLandscape : lv == "PORTRAIT" ? OrientPortrait : OrientAuto;
         else if (key == "volume") s.volume = std::clamp(toInt(value), 0, 100);
         else if (key == "mute") s.mute = toInt(value) != 0;
@@ -148,6 +151,10 @@ std::string formatSettings(const Settings& s) {
     out << "; interpolation: draw in-between frames; the simulation always runs at the original rate.\n";
     out << "interpolation=" << (s.interpolation ? 1 : 0) << "\nfullscreen=" << (s.fullscreen ? 1 : 0) << "\ninteger_scale=" << (s.integerScale ? 1 : 0)
         << "\nsmooth=" << (s.smooth ? 1 : 0) << "\nwindow_scale=" << s.windowScale << "\nshow_fps=" << (s.showFps ? 1 : 0) << "\n";
+    out << "; resolution_3d: the game's 3D drawn on the GPU at native (the window's pixels), 2, 3 or 4 times the\n";
+    out << ";                screen, or original (the phone's pixels, stretched). antialiasing: 0, 2, 4 or 8 samples.\n";
+    out << "resolution_3d=" << (s.resolution3d == 0 ? std::string("native") : s.resolution3d == 1 ? std::string("original") : std::to_string(s.resolution3d))
+        << "\nantialiasing=" << s.antialias << "\n";
     if (kMobile) out << "; orientation: auto (follows the device), landscape or portrait.\norientation=" << kOrient[std::clamp(s.orientation, 0, 2)] << "\n";
     out << "\n[audio]\nvolume=" << s.volume << "\nmute=" << (s.mute ? 1 : 0) << "\n";
     out << "\n[game]\npause_on_focus_loss=" << (s.pauseUnfocused ? 1 : 0) << "\n";
@@ -252,7 +259,7 @@ std::string onOff(bool v) { return v ? "ON" : "OFF"; }
 
 namespace {
 enum Entry {
-    EWidth, EFps, ESmooth, EFullscreen, EOrientation, EWholePixels, ESoftScaling, EFpsCounter, EPauseBg,
+    EWidth, EFps, ESmooth, EFullscreen, EOrientation, EWholePixels, ESoftScaling, EResolution3d, EAntialias, EFpsCounter, EPauseBg,
     EVolume, EMute,
     EKey, EResetKeys,
     EPad, EDeadzone, EResetPad,
@@ -273,6 +280,10 @@ std::vector<Item> pageItems(int page) {
         case PageDisplay:
             v = {{EWidth, 0}, {EFps, 0}, {ESmooth, 0}, {kMobile ? EOrientation : EFullscreen, 0}, {EWholePixels, 0},
                  {ESoftScaling, 0}, {EFpsCounter, 0}, {EPauseBg, 0}};
+            if (g_hd3dOffered) {
+                v.insert(v.begin() + 6, {EResolution3d, 0});
+                if (g_settings.resolution3d != 1) v.insert(v.begin() + 7, {EAntialias, 0});
+            }
             break;
         case PageAudio: v = {{EVolume, 0}, {EMute, 0}}; break;
         case PageKeyboard:
@@ -343,6 +354,8 @@ std::string hostSettingName(int page, int index) {
         case EOrientation: return "ORIENTATION";
         case EWholePixels: return "WHOLE PIXELS";
         case ESoftScaling: return "SOFT SCALING";
+        case EResolution3d: return "3D RESOLUTION";
+        case EAntialias: return "ANTI-ALIASING";
         case EFpsCounter: return "FPS COUNTER";
         case EPauseBg: return "PAUSE IN BACKGROUND";
         case EVolume: return "MUSIC VOLUME";
@@ -381,6 +394,8 @@ std::string hostSettingValue(int page, int index) {
         case EOrientation: return s.orientation == OrientLandscape ? "LANDSCAPE" : s.orientation == OrientPortrait ? "PORTRAIT" : "AUTO";
         case EWholePixels: return onOff(s.integerScale);
         case ESoftScaling: return onOff(s.smooth);
+        case EResolution3d: return s.resolution3d == 0 ? "NATIVE" : s.resolution3d == 1 ? "ORIGINAL" : std::to_string(s.resolution3d) + "X";
+        case EAntialias: return s.antialias <= 1 ? "OFF" : std::to_string(s.antialias) + "X";
         case EFpsCounter: return onOff(s.showFps);
         case EPauseBg: return onOff(s.pauseUnfocused);
         case EVolume: return std::to_string(s.volume);
@@ -425,6 +440,16 @@ void hostSettingChange(int page, int index, int direction) {
         case EOrientation: s.orientation = cycle(s.orientation, 3, direction); platform::applyOrientation(); break;
         case EWholePixels: s.integerScale = !s.integerScale; break;
         case ESoftScaling: s.smooth = !s.smooth; break;
+        case EResolution3d: {
+            static const int kChoices[] = {1, 2, 3, 4, 0}; // original, 2x, 3x, 4x, native
+            s.resolution3d = stepChoice(kChoices, static_cast<int>(std::size(kChoices)), s.resolution3d, direction);
+            break;
+        }
+        case EAntialias: {
+            static const int kChoices[] = {0, 2, 4, 8};
+            s.antialias = stepChoice(kChoices, static_cast<int>(std::size(kChoices)), s.antialias, direction);
+            break;
+        }
         case EFpsCounter: s.showFps = !s.showFps; break;
         case EPauseBg: s.pauseUnfocused = !s.pauseUnfocused; break;
         case EVolume: s.volume = std::clamp(s.volume + (direction < 0 ? -10 : 10), 0, 100); platform::applyVolume(); break;
