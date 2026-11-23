@@ -111,6 +111,20 @@ int main() {
         CHECK(!s.playing());          // 0.5 s at its own rate, not 44.1 kHz's
         std::vector<std::uint8_t> bad = {'R', 'I', 'F', 'F'};
         CHECK(!s.playWave(bad, 1, error));
+
+        // a song and a WAV mix: each stops only itself
+        SoftSynth m(44100);
+        m.play(song(), -1);
+        CHECK(m.playWave(wav, 1, error));
+        CHECK(m.songPlaying() && m.wavePlaying());
+        m.stopWave();
+        CHECK(m.songPlaying() && !m.wavePlaying());
+        CHECK(run(m, 0.3) > 0.0f);    // the song plays on
+        CHECK(m.playWave(wav, 1, error));
+        m.stopSong();
+        CHECK(!m.songPlaying() && m.wavePlaying());
+        m.stop();
+        CHECK(!m.playing());
     }
     {
         // a Nokia ringing tone through the shared parser: must at least parse to something playable

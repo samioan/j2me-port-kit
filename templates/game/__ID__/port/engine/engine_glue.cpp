@@ -58,6 +58,7 @@ void start(std::int64_t randomSeed, bool) {
     config.recordPaint = [] { return inGameplay(); };
     config.inputAtBlock = kInputAtBlock; // port.json oracle.input
     config.frameMs = kFrameMs; // port.json oracle.frame_ms
+    config.audioMixed = kAudioMixed; // port.json oracle.audio
     sched::install(config);
     sched::setInterpolation(g_options.interpolation);
     portClinitAll();

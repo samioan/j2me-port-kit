@@ -56,7 +56,7 @@ namespace {
 std::string g_data = j2mehost::kCheckDataDir;
 std::map<std::string, std::vector<std::uint8_t>> g_saves;
 std::string g_saveIn, g_saveOut;
-bool g_audio = false;
+bool g_audio[2] = {}; // per channel (midp.h AudioChannel): started and not stopped
 bool g_quiet = false;
 // --sample-settings: stand-in pages and rows, so a port's options screen (PortMenu) can be checked in
 // screenshots; the real pages come from the host (host_core.cpp).
@@ -96,7 +96,7 @@ bool hostStoreSave(const std::string& name, const std::vector<std::uint8_t>& dat
     return true;
 }
 // The oracle's Player stays "started" until stopped; mirror that so both sides take the same branches.
-void hostAudioStart(const std::vector<std::uint8_t>&, int, int, int) { g_audio = true; }
+void hostAudioStart(const std::vector<std::uint8_t>&, int, int, int, int channel) { g_audio[channel & 1] = true; }
 bool hostDeleteSave(const std::string& name) { return g_saves.erase(name) > 0; }
 std::vector<std::string> hostListSaves() {
     std::vector<std::string> out;
@@ -108,8 +108,8 @@ std::string hostAppProperty(const std::string& key) {
     return v ? v : "";
 }
 std::string hostSystemProperty(const std::string& key) { return key == "microedition.platform" ? j2mehost::kPlatform : ""; }
-void hostAudioStop() { g_audio = false; }
-bool hostAudioPlaying() { return g_audio; }
+void hostAudioStop(int channel) { g_audio[channel & 1] = false; }
+bool hostAudioPlaying(int channel) { return g_audio[channel & 1]; }
 // No host settings in the headless driver: the options menu shows empty pages, or stand-ins (--sample-settings).
 #ifndef _WIN32
 bool hostFontMetrics(const std::string&, int, int, int&, int&) { return false; }

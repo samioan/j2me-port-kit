@@ -120,15 +120,17 @@ double now() {
 
 // ---------------------------------------------------------------- music
 
-// The game plays one Nokia ringing tone at a time (com.nokia.mid.sound.Sound). Tones are converted to
-// MIDI events for the sequencer thread (host_midi.cpp), which never blocks this thread; WAV plays
-// through PlaySound from memory.
+// MIDI and Nokia ringing tones are converted to events for the sequencer thread (host_midi.cpp),
+// which never blocks this thread; WAV plays through PlaySound from memory. The two are independent
+// outputs, so each runtime channel (midp.h AudioChannel) remembers which of them it is using:
+// starting a sound stops only its own channel (one channel unless the port mixes effects).
 struct Music {
     std::unique_ptr<j2mehost::MidiPlayer> midi;
     std::map<std::size_t, std::shared_ptr<const j2mehost::MidiSong>> songs;   // by content hash
     std::vector<std::uint8_t> wave;   // PlaySound reads it while it plays
     double waveEnd = 0;               // when the WAV finishes (PlaySound has no status)
     bool wavePlaying = false;
+    int midiChannel = -1, waveChannel = -1; // the channel using each output
 
     j2mehost::MidiPlayer& player() {
         if (!midi) {
@@ -148,10 +150,15 @@ struct Music {
     void stop() {
         if (midi) midi->stop();
         stopWave();
+        midiChannel = waveChannel = -1;
     }
-    bool playing() {
+    void stop(int channel) {
+        if (midiChannel == channel) { if (midi) midi->stop(); midiChannel = -1; }
+        if (waveChannel == channel) { stopWave(); waveChannel = -1; }
+    }
+    bool playing(int channel) {
         if (wavePlaying && now() >= waveEnd) wavePlaying = false;
-        return wavePlaying || (midi && midi->playing());
+        return (waveChannel == channel && wavePlaying) || (midiChannel == channel && midi && midi->playing());
     }
     void startWave(const std::vector<std::uint8_t>& data) {
         // Find the format and data chunks; scale 8/16-bit PCM by the music volume.
@@ -180,12 +187,15 @@ struct Music {
         waveEnd = now() + (rate ? static_cast<double>(bodySize) / rate : 0.0);
         wavePlaying = PlaySoundW(reinterpret_cast<LPCWSTR>(wave.data()), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT) != FALSE;
     }
-    void start(const std::vector<std::uint8_t>& data, int kind, int loops) {
-        stop();
+    void start(const std::vector<std::uint8_t>& data, int kind, int loops, int channel) {
+        stop(channel);
         if (data.size() >= 12 && std::memcmp(data.data(), "RIFF", 4) == 0 && std::memcmp(data.data() + 8, "WAVE", 4) == 0) {
+            if (waveChannel >= 0) stop(waveChannel); // PlaySound plays one WAV
             startWave(data);
+            waveChannel = channel;
             return;
         }
+        if (midiChannel >= 0) stop(midiChannel); // one song at a time
         const std::size_t key = std::hash<std::string_view>()(std::string_view(reinterpret_cast<const char*>(data.data()), data.size()));
         auto it = songs.find(key);
         if (it == songs.end()) {
@@ -203,6 +213,7 @@ struct Music {
             it = songs.emplace(key, std::move(song)).first;
         }
         player().play(it->second, loops);
+        midiChannel = channel;
         flushLog();
     }
 } g_music;
@@ -229,7 +240,7 @@ bool hostLoadSave(const std::string& name, std::vector<std::uint8_t>& out) { ret
 bool hostStoreSave(const std::string& name, const std::vector<std::uint8_t>& data) {
     return writeFile(g_saveDir + L"\\" + widen(name), data.data(), data.size());
 }
-void hostAudioStart(const std::vector<std::uint8_t>& data, int kind, int loops, int) { g_music.start(data, kind, loops); }
+void hostAudioStart(const std::vector<std::uint8_t>& data, int kind, int loops, int, int channel) { g_music.start(data, kind, loops, channel); }
 bool hostDeleteSave(const std::string& name) { return DeleteFileW((g_saveDir + L"\\" + widen(name)).c_str()) != 0; }
 // The record stores in the save folder: the files the runtime wrote (they start with "PRMS"), not
 // settings.ini or the data folder.
@@ -258,8 +269,8 @@ std::string hostSystemProperty(const std::string& key) {
     if (key == "microedition.locale") return "en";
     return "";
 }
-void hostAudioStop() { g_music.stop(); }
-bool hostAudioPlaying() { return g_music.playing(); }
+void hostAudioStop(int channel) { g_music.stop(channel); }
+bool hostAudioPlaying(int channel) { return g_music.playing(channel); }
 }
 
 namespace {

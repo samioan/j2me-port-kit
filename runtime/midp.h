@@ -313,9 +313,15 @@ struct TiledLayer : Layer {
     void checkIndex(jint index) const;
 };
 
-// Audio. All sources play through the host's single music channel: the phones these games were made
-// for played one sound at a time too.
+// Audio. By default every source plays through one host channel: most phones these games were made
+// for played one sound at a time, and starting a sound stopped the one playing. With g_audioMixed
+// (port.json oracle.audio "mixed", sched::Config::audioMixed) sampled audio (WAV) has a channel of
+// its own beside the music (MIDI, tones), as on handsets that mixed them (Sony Ericsson): an effect
+// stops the effect before it, never the music. The oracle (kit/oracle/adapter) models the same.
 enum AudioKind { AudioMidi = 0, AudioWave = 1, AudioTone = 2 };
+enum AudioChannel { ChannelMusic = 0, ChannelEffects = 1, AudioChannels = 2 };
+extern bool g_audioMixed;
+inline int audioChannel(int kind) { return g_audioMixed && kind == AudioWave ? ChannelEffects : ChannelMusic; }
 
 // com.nokia.mid.sound.Sound
 struct Sound : Object {
@@ -325,6 +331,7 @@ struct Sound : Object {
     jint type = FORMAT_TONE;
     jint gain = 255;
     bool started = false;
+    int channel = ChannelMusic;
     Sound(const Arr<jbyte>& bytes, jint format) { init(bytes, format); }
     Sound(jint frequency, jlong duration) { init(frequency, duration); }
     void init(const Arr<jbyte>& bytes, jint format);
@@ -336,7 +343,7 @@ struct Sound : Object {
     jint getState();
     void setGain(jint g) { gain = g < 0 ? 0 : g > 255 ? 255 : g; }
     jint getGain() { return gain; }
-    static jint getConcurrentSoundCount(jint) { return 1; }
+    static jint getConcurrentSoundCount(jint) { return 1; } // per channel
     static Arr<jint> getSupportedFormats() { return Arr<jint>::of({FORMAT_TONE, FORMAT_WAV}); }
 };
 
@@ -354,6 +361,7 @@ struct Player : Object {
     static constexpr jint CLOSED = 0, UNREALIZED = 100, REALIZED = 200, PREFETCHED = 300, STARTED = 400;
     std::vector<std::uint8_t> data;
     int kind = AudioMidi;
+    int channel = ChannelMusic;
     jint state = UNREALIZED;
     jint loops = 1;
     Ref<VolumeControl> volume = jnew<VolumeControl>();
@@ -534,9 +542,11 @@ bool hostLoadSave(const std::string& name, std::vector<std::uint8_t>& out);
 bool hostStoreSave(const std::string& name, const std::vector<std::uint8_t>& data);
 bool hostDeleteSave(const std::string& name);
 std::vector<std::string> hostListSaves();  // the record store names that exist
-void hostAudioStart(const std::vector<std::uint8_t>& data, int kind, int loops, int gain);
-void hostAudioStop();
-bool hostAudioPlaying();
+// channel: ChannelMusic, or ChannelEffects (only with g_audioMixed). Starting a sound on a channel
+// stops what that channel was playing; the other channel plays on.
+void hostAudioStart(const std::vector<std::uint8_t>& data, int kind, int loops, int gain, int channel);
+void hostAudioStop(int channel);
+bool hostAudioPlaying(int channel);
 void hostQuit();
 std::string hostAppProperty(const std::string& key);
 bool decodePng(const std::uint8_t* data, std::size_t size, int& width, int& height, std::vector<std::uint32_t>& argb, bool& alpha);

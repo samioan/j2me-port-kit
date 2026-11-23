@@ -204,15 +204,28 @@ struct Music {
         device = 0;
     }
     void applyVolume() { if (synth) synth->setVolume(g_settings.mute ? 0 : g_settings.volume); }
-    void stop() { if (synth) synth->stop(); }
-    bool playing() const { return synth && synth->playing(); }
-    void start(const std::vector<std::uint8_t>& data, int kind, int loops) {
+    // the runtime channel (midp.h AudioChannel) using the song and the WAV
+    int songChannel = -1, waveChannel = -1;
+    void stop() { if (synth) synth->stop(); songChannel = waveChannel = -1; }
+    void stop(int channel) {
         if (!synth) return;
+        if (songChannel == channel) { synth->stopSong(); songChannel = -1; }
+        if (waveChannel == channel) { synth->stopWave(); waveChannel = -1; }
+    }
+    bool playing(int channel) const {
+        return synth && ((songChannel == channel && synth->songPlaying()) || (waveChannel == channel && synth->wavePlaying()));
+    }
+    void start(const std::vector<std::uint8_t>& data, int kind, int loops, int channel) {
+        if (!synth) return;
+        stop(channel);
         if (data.size() >= 12 && std::memcmp(data.data(), "RIFF", 4) == 0 && std::memcmp(data.data() + 8, "WAVE", 4) == 0) {
+            if (waveChannel >= 0) stop(waveChannel);
             std::string error;
-            if (!synth->playWave(data, loops, error)) logLine("music: " + error);
+            if (!synth->playWave(data, loops, error)) { logLine("music: " + error); return; }
+            waveChannel = channel;
             return;
         }
+        if (songChannel >= 0) stop(songChannel);
         const std::size_t key = std::hash<std::string_view>()(std::string_view(reinterpret_cast<const char*>(data.data()), data.size()));
         auto it = songs.find(key);
         if (it == songs.end()) {
@@ -223,6 +236,7 @@ struct Music {
             it = songs.emplace(key, std::move(song)).first;
         }
         synth->play(it->second, loops);
+        songChannel = channel;
     }
 } g_music;
 
@@ -266,9 +280,9 @@ std::string hostSystemProperty(const std::string& key) {
     if (key == "microedition.locale") return "en";
     return "";
 }
-void hostAudioStart(const std::vector<std::uint8_t>& data, int kind, int loops, int) { g_music.start(data, kind, loops); }
-void hostAudioStop() { g_music.stop(); }
-bool hostAudioPlaying() { return g_music.playing(); }
+void hostAudioStart(const std::vector<std::uint8_t>& data, int kind, int loops, int, int channel) { g_music.start(data, kind, loops, channel); }
+void hostAudioStop(int channel) { g_music.stop(channel); }
+bool hostAudioPlaying(int channel) { return g_music.playing(channel); }
 } // namespace j2me
 
 namespace {

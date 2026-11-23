@@ -210,6 +210,12 @@ Setup the oracle needs from the game, all in one place each:
   clock, on both sides. For a loop that only sleeps a token 1-2 ms and times everything with
   `currentTimeMillis` (Galaxy on Fire: 33); without it a 3 s logo takes 1500 ticks and the host
   draws at 500 fps.
+- `audio` (oracle block): `"mixed"` when the handset played sampled effects over its music (Sony
+  Ericsson MMAPI): WAV gets a channel of its own, so an effect no longer stops the music, on both
+  sides (`sched::Config::audioMixed`, `midp.h` `g_audioMixed`, the oracle's `Sound` channels). The
+  sign: a game that keeps MIDI and WAV Players apart and never restarts the music after an effect
+  (Devil May Cry 3D, `c`). Default: one channel, as on Nokia handsets. The Android host still has
+  one player for both.
 
 The same on both sides by construction (no per-game entry):
 - class initialization as in the JVM: each `clinit()` runs once, after its superclass, and a static

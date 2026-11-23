@@ -44,7 +44,7 @@ DEFAULTS = {
                                         # or static method (their statics must be private to the class)
 }
 
-ORACLE_KEYS = {"classes", "object_classes", "midlet", "canvas", "state", "pointer", "stop_on_destroy", "threads", "show_notify", "ignore", "walk_canvas_objects", "input", "frame_ms"}
+ORACLE_KEYS = {"classes", "object_classes", "midlet", "canvas", "state", "pointer", "stop_on_destroy", "threads", "show_notify", "ignore", "walk_canvas_objects", "input", "frame_ms", "audio"}
 
 
 @dataclass

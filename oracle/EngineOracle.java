@@ -40,6 +40,9 @@ import java.util.Map;
  *   oracle.input           "" (key and touch events run at the tick start) or "block": they run at
  *                          the game thread's next sleep/yield (oracle.OracleThread.pendingInput), for a
  *                          game that clears its key latch right after painting (Devil May Cry 4)
+ *   oracle.audio           "" (one audio channel: a sound stops the one playing) or "mixed": sampled
+ *                          audio (WAV) on a channel of its own beside the music, for a handset that
+ *                          mixed them (adapter com.nokia.mid.sound.Sound; native midp.h g_audioMixed)
  *   oracle.ignore          Class.field (statics and the canvas's fields) hashed by array length only:
  *                          what the original cannot reproduce here, such as pixels read back with getRGB
  *   oracle.width/height    the handset's screen

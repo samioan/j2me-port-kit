@@ -226,6 +226,7 @@ void gameThread(void*) {
 
 void install(const Config& config) {
     g_config = config;
+    g_audioMixed = config.audioMixed;
     g_clock = g_boundary = kClockStart;
     System::virtualTime = g_clock;
     Thread::startHook = onStart;

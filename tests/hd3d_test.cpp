@@ -16,9 +16,9 @@ bool hostLoadSave(const std::string&, std::vector<std::uint8_t>&) { return false
 bool hostStoreSave(const std::string&, const std::vector<std::uint8_t>&) { return false; }
 bool hostDeleteSave(const std::string&) { return false; }
 std::vector<std::string> hostListSaves() { return {}; }
-void hostAudioStart(const std::vector<std::uint8_t>&, int, int, int) {}
-void hostAudioStop() {}
-bool hostAudioPlaying() { return false; }
+void hostAudioStart(const std::vector<std::uint8_t>&, int, int, int, int) {}
+void hostAudioStop(int) {}
+bool hostAudioPlaying(int) { return false; }
 std::string hostAppProperty(const std::string&) { return std::string(); }
 std::string hostSystemProperty(const std::string&) { return std::string(); }
 bool hostFontMetrics(const std::string&, int, int, int&, int&) { return false; }

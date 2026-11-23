@@ -154,6 +154,7 @@ void logLine(const std::string& line) {
 
 int g_soundSerial = 0;
 bool g_soundPlaying = false;
+int g_soundChannel = 0;      // the runtime channel (midp.h AudioChannel) that started the sound
 double g_soundCheck = 0;
 
 float volumeGain() { return g_settings.mute ? 0.0f : g_settings.volume / 100.0f; }
@@ -224,12 +225,18 @@ std::string hostSystemProperty(const std::string& key) {
     if (key == "microedition.locale") return "en";
     return "";
 }
-void hostAudioStart(const std::vector<std::uint8_t>& data, int kind, int loops, int) { soundStart(data, kind, loops); }
-void hostAudioStop() {
+// One MediaPlayer: every channel shares it, so a mixed port's effect still replaces its music here.
+void hostAudioStart(const std::vector<std::uint8_t>& data, int kind, int loops, int, int channel) {
+    soundStart(data, kind, loops);
+    g_soundChannel = channel;
+}
+void hostAudioStop(int channel) {
+    if (channel != g_soundChannel) return;
     callVoid("stopSound", "()V");
     g_soundPlaying = false;
 }
-bool hostAudioPlaying() {
+bool hostAudioPlaying(int channel) {
+    if (channel != g_soundChannel) return false;
     // asked every tick: Java is asked at most every 50 ms
     if (g_soundPlaying && now() >= g_soundCheck) {
         g_soundPlaying = callInt("soundPlaying", "()I") != 0;

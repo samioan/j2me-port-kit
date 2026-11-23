@@ -56,6 +56,9 @@ struct Config {
     // paint ends at least this long after the previous one, the time the handset spends drawing. For a
     // game whose loop only sleeps a token 1-2 ms and times everything with currentTimeMillis.
     jlong frameMs = 0;
+    // port.json oracle.audio "mixed": sampled audio (WAV) plays on its own channel beside the music
+    // (midp.h g_audioMixed), for a handset that mixed them; an effect no longer stops the music.
+    bool audioMixed = false;
 };
 
 constexpr jlong kClockStart = 1000000; // any value; games only use differences

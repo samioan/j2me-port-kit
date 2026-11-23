@@ -256,7 +256,9 @@ def port_header(port) -> str:
               "// sleep/yield, not at the tick start (sched::Config::inputAtBlock; EngineOracle the same).",
               f"constexpr bool kInputAtBlock = {'true' if o.get('input') == 'block' else 'false'};",
               "// port.json oracle.frame_ms: a painted tick lasts at least this many ms (sched::Config::frameMs).",
-              f"constexpr int kFrameMs = {int(o.get('frame_ms', 0))};"]
+              f"constexpr int kFrameMs = {int(o.get('frame_ms', 0))};",
+              "// port.json oracle.audio \"mixed\": WAV on its own channel beside the music (sched::Config::audioMixed).",
+              f"constexpr bool kAudioMixed = {'true' if o.get('audio') == 'mixed' else 'false'};"]
     if o.get("midlet") and o.get("canvas"):
         lines += ["", f"using PortMidlet = {names.get(o['midlet'], o['midlet'])};",
                   f"using PortCanvas = {names.get(o['canvas'], o['canvas'])};"]

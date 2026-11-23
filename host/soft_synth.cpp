@@ -353,7 +353,6 @@ SoftSynth::~SoftSynth() = default;
 
 void SoftSynth::play(std::shared_ptr<const MidiSong> song, int loops) {
     std::lock_guard<std::mutex> lock(impl_->mutex);
-    impl_->wave.clear();
     impl_->resetChannels();
     impl_->song = std::move(song);
     impl_->next = 0;
@@ -398,8 +397,6 @@ bool SoftSynth::playWave(const std::vector<std::uint8_t>& data, int loops, std::
     pcm.push_back(0);  // a silent last frame for the interpolation
     pcm.push_back(0);
     std::lock_guard<std::mutex> lock(impl_->mutex);
-    impl_->song.reset();
-    impl_->resetChannels();
     impl_->wave.swap(pcm);
     impl_->wavePos = 0;
     impl_->waveStep = static_cast<double>(rate) / impl_->rate;
@@ -414,9 +411,30 @@ void SoftSynth::stop() {
     for (int c = 0; c < 16; ++c) impl_->allOff(c, false);  // released notes fade instead of clicking
 }
 
+void SoftSynth::stopSong() {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    impl_->song.reset();
+    for (int c = 0; c < 16; ++c) impl_->allOff(c, false);
+}
+
+void SoftSynth::stopWave() {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    impl_->wave.clear();
+}
+
 bool SoftSynth::playing() const {
     std::lock_guard<std::mutex> lock(impl_->mutex);
     return impl_->song != nullptr || !impl_->wave.empty();
+}
+
+bool SoftSynth::songPlaying() const {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    return impl_->song != nullptr;
+}
+
+bool SoftSynth::wavePlaying() const {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    return !impl_->wave.empty();
 }
 
 void SoftSynth::setVolume(int volume) {

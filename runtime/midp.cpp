@@ -1416,9 +1416,11 @@ void TiledLayer::paint(Ref<Graphics> g) {
 
 // ---------------------------------------------------------------- audio
 
+bool g_audioMixed = false;
+
 namespace {
-// The one source the host is playing, so getState() of a source that was replaced reports stopped.
-const Object* g_audioOwner = nullptr;
+// The source each host channel is playing, so getState() of a source that was replaced reports stopped.
+const Object* g_audioOwner[AudioChannels] = {};
 }
 
 void Sound::init(const Arr<jbyte>& bytes, jint format) {
@@ -1432,39 +1434,42 @@ void Sound::init(jint, jlong) {
 }
 void Sound::play(jint loops) {
     if (data.empty()) return;
-    hostAudioStart(data, type == FORMAT_WAV ? AudioWave : AudioTone, loops <= 0 ? -1 : loops, gain);
-    g_audioOwner = this;
+    const int kind = type == FORMAT_WAV ? AudioWave : AudioTone;
+    channel = audioChannel(kind);
+    hostAudioStart(data, kind, loops <= 0 ? -1 : loops, gain, channel);
+    g_audioOwner[channel] = this;
     started = true;
 }
 void Sound::stop() {
-    if (started && g_audioOwner == this) hostAudioStop();
+    if (started && g_audioOwner[channel] == this) hostAudioStop(channel);
     started = false;
 }
 jint Sound::getState() {
     if (data.empty()) return SOUND_UNINITIALIZED;
-    if (started && (g_audioOwner != this || !hostAudioPlaying())) started = false;
+    if (started && (g_audioOwner[channel] != this || !hostAudioPlaying(channel))) started = false;
     return started ? SOUND_PLAYING : SOUND_STOPPED;
 }
 
 void Player::start() {
     if (state == CLOSED) throwJava("java.lang.IllegalStateException", "closed player");
     const int gain = volume->muted ? 0 : volume->level * 255 / 100;
-    hostAudioStart(data, kind, loops, gain);
-    g_audioOwner = this;
+    channel = audioChannel(kind);
+    hostAudioStart(data, kind, loops, gain, channel);
+    g_audioOwner[channel] = this;
     state = STARTED;
 }
 void Player::stop() {
     if (state == STARTED) {
-        if (g_audioOwner == this) hostAudioStop();
+        if (g_audioOwner[channel] == this) hostAudioStop(channel);
         state = PREFETCHED;
     }
 }
 void Player::close() {
-    if (state == STARTED && g_audioOwner == this) hostAudioStop();
+    if (state == STARTED && g_audioOwner[channel] == this) hostAudioStop(channel);
     state = CLOSED;
 }
 jint Player::getState() {
-    if (state == STARTED && (g_audioOwner != this || !hostAudioPlaying())) state = PREFETCHED;
+    if (state == STARTED && (g_audioOwner[channel] != this || !hostAudioPlaying(channel))) state = PREFETCHED;
     return state;
 }
 Ref<Control> Player::getControl(const Ref<String>& name) {
