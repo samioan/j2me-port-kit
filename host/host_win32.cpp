@@ -619,6 +619,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             const int y = std::clamp((my - g_picY) * g_frameH / g_picH, 0, g_frameH - 1);
             if (msg == WM_LBUTTONDOWN && inside && !g_mouseDown) {
                 g_mouseDown = true;
+                noteInputDevice(InputDevice::Touch);  // GAME'S TOUCH CONTROLS: AUTO shows the game's own again
                 SetCapture(hwnd);
                 gameapi::pointerPressed(x, y);
             } else if (msg == WM_MOUSEMOVE && g_mouseDown) {

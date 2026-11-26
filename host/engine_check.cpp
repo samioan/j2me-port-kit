@@ -125,6 +125,7 @@ void hostSettingChange(int page, int i, int direction) {
 }
 bool hostSettingCapturing() { return false; }
 void hostSettingsClosed() {}
+bool hostGameTouchControls() { return true; }  // as the oracle: the game's own touch controls always
 }
 
 static void writePpm(const std::string& path) {

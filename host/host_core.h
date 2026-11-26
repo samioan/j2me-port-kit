@@ -50,6 +50,8 @@ constexpr int kBaseW = gameapi::kBaseWidth, kBaseH = gameapi::kBaseHeight;
 
 enum Orientation { OrientAuto, OrientLandscape, OrientPortrait };
 enum TouchMode { TouchAuto, TouchOn, TouchOff };
+// GAME'S TOUCH CONTROLS: the on-screen buttons a touch game draws itself (GAME_OWN_TOUCH_CONTROLS).
+enum GameTouch { GameTouchAuto, GameTouchShow, GameTouchHide };
 enum class InputDevice { None, Keyboard, Pad, Touch };
 
 struct Settings {
@@ -82,7 +84,8 @@ struct Settings {
     bool inputBuffer = true;  // game-side, only with GAME_INPUT_BUFFER
     // touch (mobile)
     int touchMode = GAME_POINTER ? TouchOff : TouchAuto; // a touch game draws its own controls
-    int touchOpacity = 60;    // percent
+    int gameTouch = GameTouchAuto; // the game's own touch controls: auto (hidden while ours are shown or a key or pad is used), show, hide
+    int touchOpacity = 80;    // percent
     int touchSize = 100;      // percent of the default size
     bool floatingDpad = false; // the d-pad centres where the thumb lands
     bool haptics = true;
@@ -107,6 +110,10 @@ void touchLayoutChanged();             // mobile: settings.touchLayout or the si
 
 extern Settings g_settings;
 extern int g_logicalWidth;
+// The platform's touch controls are on screen now (set by the mobile host every frame).
+extern bool g_touchControlsShown;
+// Whether the game should draw and use its own on-screen touch controls now (PortNative.gameTouchControls).
+bool gameTouchControlsShown();
 // The host draws the game's 3D on the GPU (runtime/hd3d.h) and the game has drawn 3D: the DISPLAY
 // page offers 3D RESOLUTION and ANTI-ALIASING. Set by the platform half.
 extern bool g_hd3dOffered;

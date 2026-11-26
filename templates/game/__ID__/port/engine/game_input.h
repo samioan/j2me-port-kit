@@ -6,9 +6,9 @@
 // TODO: name the actions after what the game does with each key (see kit/docs/PLAYBOOK.md, controls).
 //
 // Touch (Android): without GAME_TOUCH_BUTTONS the host shows a d-pad, up to four buttons for the
-// bindable actions that send different keys in play, both softkeys and a phone keypad. To choose
-// the buttons, their labels and places (x, y: landscape screen 0..1; px, py: the portrait area
-// below the picture; size: 1 = the default button):
+// bindable actions that send different keys in play, both softkeys, a phone keypad and a pause
+// button (ActPause). To choose the buttons, their labels and places (x, y: landscape screen 0..1;
+// px, py: the portrait area below the picture; size: 1 = the default button):
 //   #define GAME_TOUCH_BUTTONS
 //   constexpr TouchButtonDef kTouchButtons[] = {{ActFire, "FIRE", 0.90f, 0.78f, 0.84f, 0.60f, 1.3f}, ...};
 //   #define GAME_TOUCH_SOFT_LEFT "MENU"   // the softkeys' labels

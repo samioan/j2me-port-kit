@@ -330,6 +330,7 @@ Ref<String> PortNative::settingValue(jint page, jint index) { return jstr(hostSe
 void PortNative::settingChange(jint page, jint index, jint direction) { hostSettingChange(page, index, direction); }
 jboolean PortNative::settingCapturing() { return hostSettingCapturing(); }
 void PortNative::settingsClosed() { hostSettingsClosed(); }
+jboolean PortNative::gameTouchControls() { return hostGameTouchControls(); }
 void PortNative::layerActor(const Ref<Object>& actor, jint screenX, jint screenY) { pushLayer(3, actor, screenX, screenY); }
 
 void recorderStart(Graphics* target) {

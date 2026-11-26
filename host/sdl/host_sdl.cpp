@@ -698,7 +698,7 @@ void pointer(char op, int ox, int oy) {
     int x, y;
     bool inside = false;
     if (!toGame(ox, oy, x, y, inside)) return;
-    if (op == 'P' && inside && !g_pointerDown) { g_pointerDown = true; gameapi::pointerPressed(x, y); }
+    if (op == 'P' && inside && !g_pointerDown) { g_pointerDown = true; noteInputDevice(InputDevice::Touch); gameapi::pointerPressed(x, y); }
     else if (op == 'D' && g_pointerDown) gameapi::pointerDragged(x, y);
     else if (op == 'R' && g_pointerDown) { g_pointerDown = false; gameapi::pointerReleased(x, y); }
 #else

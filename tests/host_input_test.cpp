@@ -168,12 +168,19 @@ int main() {
     tc.pointerUp(2);
     check(events() == "-" + F, "touch fire release");
     check(g_haptics >= 2, "haptic ticks");
-    // the keypad: open it, press 5
-    tc.pointerDown(3, 1920 * 0.5f, 1080 * 0.93f);
+    // the keypad: open it (its toggle sits left of the pause button), press 5
+    tc.pointerDown(3, 1920 * 0.44f, 1080 * 0.93f);
     tc.pointerUp(3);
     tc.pointerDown(4, 1920 * 0.5f, 1080 * (0.22f + 0.64f * 1.5f / 4));
     check(events() == "+" + k(gameapi::Key5), "keypad 5");
     tc.pointerUp(4);
+    events();
+    tc.pointerDown(3, 1920 * 0.44f, 1080 * 0.93f);  // and close it
+    tc.pointerUp(3);
+    // the pause button sends the pause action
+    tc.pointerDown(9, 1920 * 0.56f, 1080 * 0.93f);
+    check(events() == "+" + k(codeFor(ActPause)), "touch pause");
+    tc.pointerUp(9);
     events();
     // auto mode hides them after a key press, a touch brings them back
     g_settings.touchMode = TouchAuto;
@@ -192,7 +199,7 @@ int main() {
     shapes.clear();
     tc.draw(shapes);
     bool below = false;
-    for (const auto& s : shapes) if (s.type == touch::Shape::Circle && s.y > pic.y + pic.h) below = true;
+    for (const auto& s : shapes) if (s.type == touch::Shape::Box && s.y > pic.y + pic.h) below = true;
     check(below, "portrait controls are below the picture");
 
     // edit mode moves the d-pad and stores the layout for this orientation only
@@ -205,6 +212,53 @@ int main() {
     tc.finishEdit();
     check(g_settings.touchLayout[1].find("dpad:0.4") != std::string::npos, "portrait layout stored");
     check(g_settings.touchLayout[0].find("dpad:0.150") != std::string::npos, "landscape layout unchanged");
+
+    // edit mode: undo puts a moved control back; the corner badge hides one, and a hidden control takes no touches
+    auto dpadEntry = [] {  // "x,y,scale[,1]" of the stored portrait d-pad
+        const std::string& l = g_settings.touchLayout[1];
+        const std::size_t at = l.find("dpad:");
+        return at == std::string::npos ? std::string() : l.substr(at + 5, l.find(';', at) - at - 5);
+    };
+    const float dpy = areaTop + areaH * 0.50f, dpr = 1080 * 0.38f * 0.5f;
+    tc.startEdit();
+    tc.pointerDown(7, 1080 * 0.40f, dpy);
+    tc.pointerMove(7, 1080 * 0.60f, dpy);
+    tc.pointerUp(7);
+    {
+        // UNDO: the first entry of the toolbar centred at the top (the layout's own measures)
+        const float th = 1080 * 0.085f, px = th * 0.34f, gap = th * 0.08f;
+        const float undoW = 4 * px * 0.7f + th * 0.9f, resetW = 5 * px * 0.7f + th * 0.9f, doneW = 4 * px * 0.7f + th * 0.9f;
+        const float left = 540 - (undoW + resetW + doneW + 2 * gap) * 0.5f;
+        tc.pointerDown(11, left + undoW * 0.5f, 1080 * 0.035f + th * 0.56f);
+        tc.pointerUp(11);
+    }
+    tc.finishEdit();
+    check(dpadEntry().rfind("0.400,", 0) == 0, "undo puts the d-pad back");
+    tc.startEdit();
+    tc.pointerDown(7, 1080 * 0.40f, dpy);
+    tc.pointerMove(7, 1080 * 0.60f, dpy);
+    tc.pointerUp(7);
+    tc.finishEdit();
+    check(dpadEntry().rfind("0.600,", 0) == 0, "portrait d-pad moved");
+    // hide the d-pad with its badge (top right of the disc)
+    tc.startEdit();
+    tc.pointerDown(8, 1080 * 0.60f + dpr * 0.74f, dpy - dpr * 0.74f);
+    tc.pointerUp(8);
+    tc.finishEdit();
+    const std::string hiddenEntry = dpadEntry();
+    check(hiddenEntry.size() > 2 && hiddenEntry.compare(hiddenEntry.size() - 2, 2, ",1") == 0, "hidden control stored");
+    events();
+    tc.pointerDown(10, 1080 * 0.60f - dpr * 0.5f, dpy);
+    check(events().empty(), "a hidden control takes no touches");
+    tc.pointerUp(10);
+    tc.reload();
+    tc.layout(1080, 2400, true, pic);
+    tc.startEdit();
+    tc.pointerDown(8, 1080 * 0.60f + dpr * 0.74f, dpy - dpr * 0.74f);  // show it again
+    tc.pointerUp(8);
+    tc.finishEdit();
+    const std::string shownEntry = dpadEntry();
+    check(shownEntry.size() > 2 && shownEntry.compare(shownEntry.size() - 2, 2, ",1") != 0, "hidden control shown again");
 
     // settings.ini round trip
     Settings saved = g_settings;
@@ -225,6 +279,17 @@ int main() {
     const int before = g_settings.tapHold;
     j2me::hostSettingChange(4, 2, 1);
     check(g_settings.tapHold == (before + 1) % 4, "tap hold steps");
+
+    // GAME'S TOUCH CONTROLS: without GAME_OWN_TOUCH_CONTROLS the game's own are always on
+    g_settings.gameTouch = GameTouchHide;
+    check(gameTouchControlsShown() == !GAME_OWN_TOUCH_CONTROLS, "game touch controls: hide only with the port's hook");
+    g_settings.gameTouch = GameTouchAuto;
+    check(gameTouchControlsShown(), "game touch controls: auto, touch in use");
+    Settings gt;
+    gt.gameTouch = GameTouchHide;
+    Settings gtBack;
+    parseSettings(formatSettings(gt), gtBack);
+    check(gtBack.gameTouch == (GAME_OWN_TOUCH_CONTROLS ? GameTouchHide : GameTouchAuto), "game touch controls round trip");
 
     if (g_failures == 0) std::printf("host input: all checks passed\n");
     return g_failures == 0 ? 0 : 1;

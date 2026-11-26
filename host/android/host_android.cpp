@@ -491,14 +491,44 @@ void main() { v = uv; gl_Position = vec4(pos.x / screen.x * 2.0 - 1.0, 1.0 - pos
 // The engine's pixels are 0xAARRGGBB words: little-endian bytes B, G, R, A, uploaded as RGBA.
 const char* kFrameFs = R"(precision mediump float; varying vec2 v; uniform sampler2D tex;
 void main() { gl_FragColor = vec4(texture2D(tex, v).bgr, 1.0); })";
-// Circles, rings and pills by distance: v runs over the quad in pixels from its centre.
-const char* kShapeFs = R"(precision mediump float; varying vec2 v; uniform vec4 color; uniform vec2 half; uniform float ring;
+// The touch controls' shapes by signed distance (touch_controls.h Shape): v runs over the quad in
+// pixels from the shape's centre. mode 0 a rounded box (ring > 0: an outline that wide; sector: only
+// the wedge from sector.x to sector.y radians clockwise from up, outside radius sector.z), 1 a
+// round-capped line from seg.xy to seg.zw (ring: half its thickness), 2 a grid of dots (dots: spacing,
+// radius). blur softens the edge; color fades to color2 towards the bottom.
+const char* kShapeFs = R"(#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+varying vec2 v;
+uniform vec4 color; uniform vec4 color2; uniform vec2 half; uniform float radius; uniform float ring; uniform float blur;
+uniform vec3 sector; uniform float mode; uniform vec4 seg; uniform vec2 dots;
 void main() {
-  float r = min(half.x, half.y);
-  vec2 q = abs(v) - (half - vec2(r));
-  float d = length(max(q, 0.0)) - r;
-  float a = ring > 0.0 ? clamp(1.0 - abs(d + ring) / ring, 0.0, 1.0) : clamp(0.5 - d, 0.0, 1.0);
-  gl_FragColor = vec4(color.rgb, color.a * a);
+  float d;
+  if (mode > 1.5) {
+    if (abs(v.x) > half.x || abs(v.y) > half.y) discard;
+    vec2 c = mod(v + half, dots.x) - 0.5 * dots.x;
+    d = length(c) - dots.y;
+  } else if (mode > 0.5) {
+    vec2 pa = v - seg.xy, ba = seg.zw - seg.xy;
+    float h = clamp(dot(pa, ba) / max(dot(ba, ba), 0.0001), 0.0, 1.0);
+    d = length(pa - ba * h) - ring;
+  } else {
+    float r = min(radius, min(half.x, half.y));
+    vec2 q = abs(v) - (half - vec2(r));
+    d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+    if (ring > 0.0) d = abs(d + ring * 0.5) - ring * 0.5;
+  }
+  float a = clamp(0.5 - d / max(blur, 1.0), 0.0, 1.0);
+  if (sector.y > sector.x) {
+    float len = length(v), span = sector.y - sector.x;
+    float t = mod(atan(v.x, -v.y) - sector.x, 6.2831853);
+    float inside = t <= span ? min(t, span - t) : -min(t - span, 6.2831853 - t);
+    a *= clamp(inside * len + 0.5, 0.0, 1.0) * clamp(len - sector.z + 0.5, 0.0, 1.0);
+  }
+  vec4 c = mix(color, color2, clamp(v.y / (2.0 * half.y) + 0.5, 0.0, 1.0));
+  gl_FragColor = vec4(c.rgb, c.a * a);
 })";
 const char* kTextFs = R"(precision mediump float; varying vec2 v; uniform sampler2D tex; uniform vec4 color;
 void main() { gl_FragColor = vec4(color.rgb, color.a * texture2D(tex, v).a); })";
@@ -516,8 +546,9 @@ void setColor(GLuint prog, std::uint32_t argb) {
                 (argb >> 24) / 255.0f);
 }
 
-const TextTexture* textTexture(const std::string& text, int px) {
-    const std::string key = std::to_string(px) + ":" + text;
+// ui: the touch controls' face (J2meActivity.uiTextBitmap), else the plain overlay text.
+const TextTexture* textTexture(const std::string& text, int px, bool ui = false) {
+    const std::string key = (ui ? "u" : "") + std::to_string(px) + ":" + text;
     auto it = g_texts.find(key);
     if (it != g_texts.end()) { it->second.used = now(); return &it->second; }
     if (g_texts.size() > 256) {
@@ -526,7 +557,7 @@ const TextTexture* textTexture(const std::string& text, int px) {
     }
     JNIEnv* e = env();
     jstring s = jstr(e, text);
-    std::vector<int> b = callInts("textBitmap", "(Ljava/lang/String;I)[I", s, px);
+    std::vector<int> b = callInts(ui ? "uiTextBitmap" : "textBitmap", "(Ljava/lang/String;I)[I", s, px);
     e->DeleteLocalRef(s);
     if (b.size() < 2 || b[0] <= 0 || b[1] <= 0 || b.size() < 2 + static_cast<std::size_t>(b[0]) * b[1]) return nullptr;
     TextTexture t;
@@ -546,8 +577,8 @@ const TextTexture* textTexture(const std::string& text, int px) {
     return &(g_texts[key] = t);
 }
 
-void drawText(const std::string& text, float cx, float cy, float px, std::uint32_t argb, bool left = false) {
-    const TextTexture* t = textTexture(text, std::max(8, static_cast<int>(px + 0.5f)));
+void drawText(const std::string& text, float cx, float cy, float px, std::uint32_t argb, bool left = false, bool ui = false) {
+    const TextTexture* t = textTexture(text, std::max(8, static_cast<int>(px + 0.5f)), ui);
     if (!t) return;
     glUseProgram(g_textProgram);
     glUniform2f(glGetUniformLocation(g_textProgram, "screen"), static_cast<float>(g_screenW), static_cast<float>(g_screenH));
@@ -557,16 +588,44 @@ void drawText(const std::string& text, float cx, float cy, float px, std::uint32
     quad(x, cy - t->h / 2.0f, static_cast<float>(t->w), static_cast<float>(t->h), 0, 0, 1, 1);
 }
 
+void setColor2(GLuint prog, const char* name, std::uint32_t argb) {
+    glUniform4f(glGetUniformLocation(prog, name), ((argb >> 16) & 255) / 255.0f, ((argb >> 8) & 255) / 255.0f, (argb & 255) / 255.0f,
+                (argb >> 24) / 255.0f);
+}
+
 void drawShape(const touch::Shape& s) {
-    if (s.type == touch::Shape::Text) { drawText(s.text, s.x, s.y, s.h, s.argb); return; }
-    glUseProgram(g_shapeProgram);
-    glUniform2f(glGetUniformLocation(g_shapeProgram, "screen"), static_cast<float>(g_screenW), static_cast<float>(g_screenH));
-    setColor(g_shapeProgram, s.argb);
+    if (s.type == touch::Shape::Text) { drawText(s.text, s.x, s.y, s.h, s.argb, false, true); return; }
+    const GLuint p = g_shapeProgram;
+    glUseProgram(p);
+    glUniform2f(glGetUniformLocation(p, "screen"), static_cast<float>(g_screenW), static_cast<float>(g_screenH));
+    setColor2(p, "color", s.argb);
+    setColor2(p, "color2", s.argb2 ? s.argb2 : s.argb);
+    glUniform1f(glGetUniformLocation(p, "blur"), s.blur);
+    glUniform3f(glGetUniformLocation(p, "sector"), s.sector0 * 0.01745329f, s.sector1 * 0.01745329f, s.inner);
+    const float pad = s.blur + 2;
+    if (s.type == touch::Shape::Line) {
+        const float cx = (s.x + s.w) * 0.5f, cy = (s.y + s.h) * 0.5f, t = s.stroke * 0.5f;
+        const float hw = std::fabs(s.w - s.x) * 0.5f + t + pad, hh = std::fabs(s.h - s.y) * 0.5f + t + pad;
+        glUniform1f(glGetUniformLocation(p, "mode"), 1.0f);
+        glUniform1f(glGetUniformLocation(p, "ring"), t);
+        glUniform4f(glGetUniformLocation(p, "seg"), s.x - cx, s.y - cy, s.w - cx, s.h - cy);
+        glUniform2f(glGetUniformLocation(p, "half"), hw, hh);
+        quad(cx - hw, cy - hh, hw * 2, hh * 2, -hw, -hh, hw, hh);
+        return;
+    }
     const float hw = s.w / 2, hh = s.h / 2;
-    glUniform2f(glGetUniformLocation(g_shapeProgram, "half"), hw, hh);
-    const bool ring = s.type == touch::Shape::Ring || s.type == touch::Shape::PillRing;
-    glUniform1f(glGetUniformLocation(g_shapeProgram, "ring"), ring ? std::max(1.5f, std::min(hw, hh) * 0.04f) : 0.0f);
-    quad(s.x - hw, s.y - hh, s.w, s.h, -hw, -hh, hw, hh);
+    glUniform2f(glGetUniformLocation(p, "half"), hw, hh);
+    if (s.type == touch::Shape::Dots) {
+        glUniform1f(glGetUniformLocation(p, "mode"), 2.0f);
+        glUniform1f(glGetUniformLocation(p, "ring"), 0.0f);
+        glUniform2f(glGetUniformLocation(p, "dots"), std::max(2.0f, s.stroke), s.radius);
+        quad(s.x - hw, s.y - hh, s.w, s.h, -hw, -hh, hw, hh);
+        return;
+    }
+    glUniform1f(glGetUniformLocation(p, "mode"), 0.0f);
+    glUniform1f(glGetUniformLocation(p, "radius"), s.radius);
+    glUniform1f(glGetUniformLocation(p, "ring"), s.stroke);
+    quad(s.x - hw - pad, s.y - hh - pad, s.w + pad * 2, s.h + pad * 2, -hw - pad, -hh - pad, hw + pad, hh + pad);
 }
 
 bool initGraphics() {
@@ -658,6 +717,14 @@ void present() {
         std::vector<touch::Shape> shapes;
         g_touch->draw(shapes);
         for (const auto& s : shapes) drawShape(s);
+        // GAME'S TOUCH CONTROLS: AUTO hides the game's own while these are on screen
+        const bool shown = g_touch->visible() && !g_touch->editing();
+        if (GAME_OWN_TOUCH_CONTROLS && shown && !g_touchControlsShown && g_settings.gameTouch == GameTouchAuto) {
+            static bool told = false;
+            if (!told) overlay("THE GAME'S OWN TOUCH BUTTONS ARE HIDDEN WHILE THESE ARE ON (PC OPTIONS > TOUCH)", 4.0);
+            told = true;
+        }
+        g_touchControlsShown = shown;
     }
     const std::string text = overlayText();
     if (!text.empty()) {
@@ -810,6 +877,7 @@ int32_t onMotion(AInputEvent* e) {
             const float x = AMotionEvent_getX(e, index), y = AMotionEvent_getY(e, index);
             if (GAME_POINTER && g_gamePointer < 0 && g_picture.contains(x, y) && !g_touch->claims(x, y)) {
                 g_gamePointer = id;  // the phone's touch screen: one finger at a time
+                noteInputDevice(InputDevice::Touch);
                 int gx, gy;
                 gamePoint(x, y, gx, gy);
                 gamePointer('P', gx, gy);

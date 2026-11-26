@@ -143,6 +143,26 @@ public class J2meActivity extends NativeActivity {
         return out;
     }
 
+    /** The touch controls' labels: the system's medium sans (Roboto Medium), anti-aliased, 8% tracking. */
+    public synchronized int[] uiTextBitmap(String text, int px) {
+        Paint p = new Paint();
+        p.setAntiAlias(true);
+        p.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        p.setTextSize(px);
+        p.setLetterSpacing(0.08f);
+        p.setColor(Color.WHITE);
+        Paint.FontMetricsInt fm = p.getFontMetricsInt();
+        int w = Math.max(1, (int) Math.ceil(p.measureText(text)) + 2), h = Math.max(1, fm.descent - fm.ascent);
+        Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        new Canvas(b).drawText(text, 1, -fm.ascent, p);
+        int[] out = new int[2 + w * h];
+        out[0] = w;
+        out[1] = h;
+        b.getPixels(out, 2, w, 0, 0, w, h);
+        b.recycle();
+        return out;
+    }
+
     // ------------------------------------------------------------------ sound
 
     private MediaPlayer player;

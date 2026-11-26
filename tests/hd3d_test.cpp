@@ -31,6 +31,7 @@ std::string hostSettingValue(int, int) { return std::string(); }
 void hostSettingChange(int, int, int) {}
 bool hostSettingCapturing() { return false; }
 void hostSettingsClosed() {}
+bool hostGameTouchControls() { return true; }
 } // namespace j2me
 
 using namespace j2me;

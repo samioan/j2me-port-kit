@@ -14,6 +14,21 @@ namespace j2mehost {
 Settings g_settings;
 int g_logicalWidth = kBaseW;
 bool g_hd3dOffered = false;
+bool g_touchControlsShown = false;
+
+bool gameTouchControlsShown() {
+    if (!GAME_OWN_TOUCH_CONTROLS) return true;
+    switch (g_settings.gameTouch) {
+        case GameTouchShow: return true;
+        case GameTouchHide: return false;
+        default: {
+            // AUTO: not while the kit's touch controls do the job, nor while a keyboard or gamepad plays
+            if (g_touchControlsShown) return false;
+            const InputDevice d = lastInputDevice();
+            return d != InputDevice::Keyboard && d != InputDevice::Pad;
+        }
+    }
+}
 
 namespace {
 std::string g_overlay;
@@ -134,6 +149,7 @@ bool parseSettings(const std::string& text, Settings& s) {
         else if (key == "stick_smoothing") s.stickSmoothing = toInt(value) != 0;
         else if (key == "tap_hold") s.tapHold = std::clamp(toInt(value), 0, 3);
         else if (key == "input_buffer") s.inputBuffer = toInt(value) != 0;
+        else if (key == "game_touch_controls") s.gameTouch = lv == "SHOW" ? GameTouchShow : lv == "HIDE" ? GameTouchHide : GameTouchAuto;
     }
     return true;
 }
@@ -169,6 +185,11 @@ std::string formatSettings(const Settings& s) {
 #if GAME_INPUT_BUFFER
     out << "; input_buffer: an action pressed while the game cannot act on it still counts a few ticks later. 0 = original timing.\n";
     out << "input_buffer=" << (s.inputBuffer ? 1 : 0) << "\n";
+#endif
+#if GAME_OWN_TOUCH_CONTROLS
+    out << "; game_touch_controls: the game's own on-screen buttons. auto hides them while the touch controls are shown\n";
+    out << ";                      or a keyboard or gamepad is used; show or hide.\n";
+    out << "game_touch_controls=" << (s.gameTouch == GameTouchShow ? "show" : s.gameTouch == GameTouchHide ? "hide" : "auto") << "\n";
 #endif
     out << "\n[keyboard]\n; Comma separated keys: letters, digits, LEFT RIGHT UP DOWN SPACE ENTER ESC TAB BACKSPACE SHIFT CTRL ALT F1..F12 NUMPAD0..9\n";
     out << "; Digits 0-9 and numpad always act as the phone keypad too (numpad * and / are the * and # keys).\n";
@@ -264,7 +285,7 @@ enum Entry {
     EKey, EResetKeys,
     EPad, EDeadzone, EResetPad,
     ENewest, EStick, ETapHold, EInputBuffer,
-    ETouchMode, ETouchOpacity, ETouchSize, ETouchDpad, EHaptics, ETouchEdit, ETouchReset,
+    ETouchMode, EGameTouch, ETouchOpacity, ETouchSize, ETouchDpad, EHaptics, ETouchEdit, ETouchReset,
 };
 struct Item { Entry entry; int action; };
 
@@ -298,9 +319,11 @@ std::vector<Item> pageItems(int page) {
         case PageControls:
             v = {{ENewest, 0}, {EStick, 0}, {ETapHold, 0}};
             if (GAME_INPUT_BUFFER) v.push_back({EInputBuffer, 0});
+            if (GAME_OWN_TOUCH_CONTROLS && !kMobile) v.push_back({EGameTouch, 0});  // mobile: on the TOUCH page
             break;
         case PageTouch:
             if (kMobile) v = {{ETouchMode, 0}, {ETouchOpacity, 0}, {ETouchSize, 0}, {ETouchDpad, 0}, {EHaptics, 0}, {ETouchEdit, 0}, {ETouchReset, 0}};
+            if (kMobile && GAME_OWN_TOUCH_CONTROLS) v.insert(v.begin() + 1, {EGameTouch, 0});
             break;
         default: break;
     }
@@ -369,6 +392,7 @@ std::string hostSettingName(int page, int index) {
         case ETapHold: return "TAP HOLD";
         case EInputBuffer: return "INPUT BUFFER";
         case ETouchMode: return "TOUCH CONTROLS";
+        case EGameTouch: return "GAME'S TOUCH CONTROLS";
         case ETouchOpacity: return "OPACITY";
         case ETouchSize: return "SIZE";
         case ETouchDpad: return "DIRECTION PAD";
@@ -416,6 +440,7 @@ std::string hostSettingValue(int page, int index) {
         case ETapHold: return s.tapHold == 0 ? "OFF" : std::to_string(s.tapHold) + (s.tapHold == 1 ? " TICK" : " TICKS");
         case EInputBuffer: return onOff(s.inputBuffer);
         case ETouchMode: return s.touchMode == TouchOn ? "ON" : s.touchMode == TouchOff ? "OFF" : "AUTO";
+        case EGameTouch: return s.gameTouch == GameTouchShow ? "SHOW" : s.gameTouch == GameTouchHide ? "HIDE" : "AUTO";
         case ETouchOpacity: return std::to_string(s.touchOpacity) + "%";
         case ETouchSize: return std::to_string(s.touchSize) + "%";
         case ETouchDpad: return s.floatingDpad ? "FLOATING" : "FIXED";
@@ -477,6 +502,7 @@ void hostSettingChange(int page, int index, int direction) {
         case ETapHold: s.tapHold = cycle(s.tapHold, 4, direction); break;
         case EInputBuffer: s.inputBuffer = !s.inputBuffer; reconfigure(); break;
         case ETouchMode: s.touchMode = cycle(s.touchMode, 3, direction); platform::touchLayoutChanged(); break;
+        case EGameTouch: s.gameTouch = cycle(s.gameTouch, 3, direction); break;
         case ETouchOpacity: s.touchOpacity = stepIn(s.touchOpacity, direction, 10, 10, 100); break;
         case ETouchSize: s.touchSize = stepIn(s.touchSize, direction, 10, 50, 200); platform::touchLayoutChanged(); break;
         case ETouchDpad: s.floatingDpad = !s.floatingDpad; break;
@@ -493,6 +519,7 @@ void hostSettingChange(int page, int index, int direction) {
 }
 
 bool hostSettingCapturing() { return g_capture.active; }
+bool hostGameTouchControls() { return gameTouchControlsShown(); }
 void hostSettingsClosed() {
     g_capture.active = false;
     saveSettings();

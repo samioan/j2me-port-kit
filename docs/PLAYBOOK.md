@@ -161,6 +161,9 @@ Describe the game in `port.json`'s `oracle` block (kit/oracle/EngineOracle.java 
   picture looks clipped and sideways in checker screenshots (`--shot`) until this is set.
   A touch game also sets `GAME_POINTER 1` in `game_host.h`: the checker then plays the scripts'
   `P`/`D`/`R` events (`kit/j2pk/script.py` `touch`) through the glue's `pointerPressed`/`Dragged`/`Released`.
+  If the game draws its own on-screen buttons, wrap their drawing and hit tests in
+  `if (PortNative.gameTouchControls())` and set `GAME_OWN_TOUCH_CONTROLS 1` (players can then hide
+  them; [references/android.md](references/android.md), games that draw their own touch controls).
 - `ignore`: `Class.field` entries (original names; statics and the canvas's fields) hashed by array
   length only, for state the no-draw oracle cannot have: a buffer filled by `Image.getRGB` from an
   offscreen image the game draws into (Assassin's Creed doubles its 240x320 picture by hand).

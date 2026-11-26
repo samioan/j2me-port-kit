@@ -16,6 +16,11 @@
 #ifndef GAME_POINTER
 #define GAME_POINTER 0
 #endif
+// GAME_OWN_TOUCH_CONTROLS (game_host.h): 1 once the port's patches ask PortNative.gameTouchControls()
+// before drawing and hit-testing the game's own on-screen buttons; the host then offers GAME'S TOUCH CONTROLS.
+#ifndef GAME_OWN_TOUCH_CONTROLS
+#define GAME_OWN_TOUCH_CONTROLS 0
+#endif
 
 namespace gameapi {
 

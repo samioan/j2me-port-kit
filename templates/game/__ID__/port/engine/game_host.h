@@ -12,6 +12,10 @@
 // Touch: 1 for a game with pointerPressed/Dragged/Released (port.json oracle.pointer); the checker
 // then plays the scripts' P/D/R events and the hosts deliver touches (engine_glue.cpp's pointer*).
 #define GAME_POINTER 0
+// A touch game that draws its own on-screen buttons: 1 once tools/port_patches.py wraps their drawing
+// and hit tests in `if (PortNative.gameTouchControls())` (kit/docs/references/android.md, touch games).
+// The host then offers GAME'S TOUCH CONTROLS (AUTO hides them while the kit's touch controls are shown).
+#define GAME_OWN_TOUCH_CONTROLS 0
 
 namespace gameapi {
 // The original handset's screen; the port widens it.

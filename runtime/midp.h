@@ -515,6 +515,9 @@ struct PortNative {
     static void settingChange(jint page, jint index, jint direction);
     static jboolean settingCapturing();
     static void settingsClosed();
+    // A touch game's own on-screen buttons: the port's patches draw and hit-test them only while true
+    // (GAME'S TOUCH CONTROLS). Always true in the checker and the oracle.
+    static jboolean gameTouchControls();
 };
 void recorderStart(Graphics* target);
 void recorderFinish();
@@ -531,6 +534,7 @@ std::string hostSettingValue(int page, int index);
 void hostSettingChange(int page, int index, int direction);
 bool hostSettingCapturing();
 void hostSettingsClosed();
+bool hostGameTouchControls();
 #ifndef _WIN32
 // Fonts on hosts without GDI: a face's height and ascent in pixels, and one glyph's coverage mask
 // (width x height bytes, 1 = ink, rows from the top of the cell) and advance. style: Font STYLE_* bits.

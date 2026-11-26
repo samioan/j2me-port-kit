@@ -74,4 +74,13 @@ final class PortNative {
 
    static void settingsClosed() {
    }
+
+   /**
+    * Whether the game draws and hit-tests its own on-screen touch controls now. A port wraps that code in
+    * {@code if (PortNative.gameTouchControls())} and sets GAME_OWN_TOUCH_CONTROLS 1 (game_host.h); the
+    * host answers from GAME'S TOUCH CONTROLS. True here, so the oracle runs the original code.
+    */
+   static boolean gameTouchControls() {
+      return true;
+   }
 }

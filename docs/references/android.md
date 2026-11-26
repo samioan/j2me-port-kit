@@ -69,16 +69,37 @@ TOUCH page:
 | Entry | Values |
 |---|---|
 | TOUCH CONTROLS | AUTO (shown after a touch, hidden while a gamepad or keyboard is used), ON, OFF |
-| OPACITY | 10-100% |
+| GAME'S TOUCH CONTROLS | only for a game that draws its own (below): AUTO, SHOW, HIDE |
+| OPACITY | 10-100% (default 80%; a held control is always at full strength) |
 | SIZE | 50-200% |
 | DIRECTION PAD | FIXED, or FLOATING (centres where the thumb lands in its half of the screen) |
 | VIBRATION | a haptic tick per press |
-| EDIT LAYOUT | drag a control to move it, two fingers on one to resize it; DONE or Back saves |
+| EDIT LAYOUT | the layout editor (below); DONE or Back saves |
 | RESET LAYOUT | the defaults for both orientations |
 
+These entries are host settings like the others: the game's own menu (the port's PortMenu) draws
+them, so the options look like the rest of the game. Only the touch controls are the kit's own UI.
+
 The controls are a d-pad (eight directions; a finger may roll between them), the face buttons, both
-softkeys (the phone's left and right softkeys, raw), and 123, which opens the phone keypad (1-9, *,
-0, #) for games that read digits. A finger can slide from one button onto another. Without
+softkeys (the phone's left and right softkeys, raw), 123, which opens the phone keypad (1-9, *, 0, #,
+with the handset's letters) for games that read digits, and a pause button (ActPause, whatever the
+game's pause is). A finger can slide from one button onto another.
+
+They look the same in every game (`touch_controls.cpp` builds them from a few shapes, the host
+draws them: `host_android.cpp`'s shape shader): smoked-glass discs and pills with a light rim and a
+soft shadow, labels in the system's medium sans in capitals, and one amber accent for whatever is
+held right now (it also shrinks a little and gives the haptic tick). The d-pad lights the wedge of the
+direction held and its thumb rest follows the finger. A button named after a phone key (`KEY 0`, `*`)
+shows the key's glyph large; other labels shrink to fit. Softkeys named MENU, BACK or PAUSE get an
+icon; unnamed ones read LEFT and RIGHT.
+
+Layout editor: the picture dims under a dot grid. Drag a control to move it (it snaps to the grid,
+and to another control's centre line, shown in amber); pinch it, or use the −/+ chip under the
+selected control, to resize it; the badge on its corner hides it (hidden controls take no touches;
+the badge brings them back). UNDO steps back through this session's changes, RESET puts this
+orientation's defaults back, DONE saves. Saved per orientation as `id:x,y,scale[,1]` (1 = hidden).
+
+Without
 `GAME_TOUCH_BUTTONS` the face buttons are up to four bindable actions that send different keys in
 play; a game chooses its own in `game_input.h`:
 
@@ -105,6 +126,24 @@ Rotating moves the controls with the screen, each orientation with its own layou
   fill the area below it, softkeys right under the picture, like the handset's keypad under its
   screen. With touch controls OFF the picture is centred instead.
 
+### Games that draw their own touch controls
+
+Touch games (`GAME_POINTER 1`: Assassin's Creed, NOVA, Asphalt 6, Gangstar Rio) draw their own
+on-screen buttons in the picture. They also read keys, so the kit's controls can play them, and then
+the game's buttons only cover the picture. GAME'S TOUCH CONTROLS:
+
+- AUTO (default): hidden while the kit's touch controls are on screen, or while a keyboard or gamepad
+  is used; back after a touch on the picture with the kit's controls off (or a click on Windows).
+- SHOW, HIDE: always, never.
+
+The kit cannot tell which of a game's draws are its buttons, so each port marks them: its
+`tools/port_patches.py` wraps the code that draws the buttons, and the code that hit-tests touches
+against them, in `if (PortNative.gameTouchControls())`, and `game_host.h` sets
+`GAME_OWN_TOUCH_CONTROLS 1`, which shows the entry (TOUCH page on Android, CONTROLS on Windows and
+SDL) and `game_touch_controls=` in settings.ini. Hide the hit tests too, or a tap on an invisible
+button still acts. `PortNative.gameTouchControls()` is true in the oracle (the Java stub) and the
+checker, so the patched build stays identical to the original there.
+
 ## Not yet
 
 - Games that read the touch screen themselves (`GAME_POINTER 1` in `game_host.h`): a finger on
@@ -112,6 +151,9 @@ Rotating moves the controls with the screen, each orientation with its own layou
   in screen pixels); TOUCH CONTROLS default to OFF for them, since such games draw their own. On
   Windows the left mouse button is the touch screen. Not yet tried on a device.
 - The menu entry is still called what the port's `PortMenu` calls it ("PC OPTIONS").
+- GAME'S TOUCH CONTROLS: no port sets `GAME_OWN_TOUCH_CONTROLS` yet (each needs its patch). The new
+  look of the touch controls is checked by `host_input_test` and by rendering their shape list on a
+  PC; not yet on a device.
 - Verified so far: the Windows build, the shared core's tests (`host_input_test`), a Linux build of
   the engine, and Blood+'s APK built with NDK r27 for arm64-v8a, armeabi-v7a and x86_64 (no Clang
   warnings). Not yet run on a device or emulator.
