@@ -61,6 +61,9 @@ bool g_quiet = false;
 // --sample-settings: stand-in pages and rows, so a port's options screen (PortMenu) can be checked in
 // screenshots; the real pages come from the host (host_core.cpp).
 bool g_samplePages = false;
+// --hide-game-touch: a touch game's own on-screen buttons hidden (GAME'S TOUCH CONTROLS HIDE), for screenshots;
+// changes what the game draws and hit-tests, so never with the oracle.
+bool g_gameTouch = true;
 int g_sampleValue[4][4] = {};
 const char* const kSampleRows[4][4] = {{"FULLSCREEN", "WIDTH", "SMOOTH MOTION", "FRAME RATE"},
                                        {"MUSIC VOLUME", "SOUND", "", ""},
@@ -125,7 +128,7 @@ void hostSettingChange(int page, int i, int direction) {
 }
 bool hostSettingCapturing() { return false; }
 void hostSettingsClosed() {}
-bool hostGameTouchControls() { return true; }  // as the oracle: the game's own touch controls always
+bool hostGameTouchControls() { return g_gameTouch; }  // as the oracle: the game's own touch controls always
 }
 
 static void writePpm(const std::string& path) {
@@ -174,6 +177,7 @@ int main(int argc, char** argv) {
         else if (a == "--pointer") portrait = next() == "portrait"; // port.json oracle.pointer
         else if (a == "--options-menu") optionsMenu = true; // the desktop configuration: OPTIONS entry and desktopFixes
         else if (a == "--sample-settings") g_samplePages = true; // stand-in settings pages for the options screen
+        else if (a == "--hide-game-touch") g_gameTouch = false; // the game's own touch buttons hidden (screenshots)
         else { std::fprintf(stderr, "unknown option %s\n", a.c_str()); return 2; }
     }
     if (!g_saveIn.empty()) {
