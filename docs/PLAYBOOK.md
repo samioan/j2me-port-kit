@@ -327,7 +327,7 @@ Desktop features are `tools/port_patches.py` (asserting text patches on a copy o
   few ticks (3-5) after the press; a press the game could act on is never repeated, and nothing
   happens outside free play or in a fight. Then `#define GAME_INPUT_BUFFER 1` in `game_host.h`:
   the host shows INPUT BUFFER and the glue passes `Options.inputBuffer`. Off in the checker and
-  the oracle; check it with scripted runs (`--describe-every 1`) and `--verify-replay` with it on.
+  the oracle; check it with scripted runs (the checker's `--input-buffer`, `--describe`) and `--verify-replay` with it on.
 
 Exit: `j2pk verify` all gates.
 

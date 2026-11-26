@@ -152,7 +152,7 @@ int main(int argc, char** argv) {
     long long seed = 12345;
     std::string script, trace, dumpPath, fontsPath, callsPath, fontChars;
     std::multimap<int, std::string> shots;
-    bool describe = false, interpolation = false, verifyReplay = false, optionsMenu = false, portrait = false;
+    bool describe = false, interpolation = false, inputBuffer = false, verifyReplay = false, optionsMenu = false, portrait = false;
     std::multimap<int, std::string> midShots;
     long long replayChecked = 0, replayMismatch = 0, replayFrames = 0;
     for (int i = 1; i < argc; ++i) {
@@ -174,6 +174,7 @@ int main(int argc, char** argv) {
         else if (a == "--trace-throws") { g_traceBudget = std::atoi(next().c_str()); j2me::g_throwHook = traceThrow; }
 #endif
         else if (a == "--interpolation") interpolation = true;
+        else if (a == "--input-buffer") inputBuffer = true; // the PC input buffer (GAME_INPUT_BUFFER ports): changes play
         else if (a == "--verify-replay") { interpolation = true; verifyReplay = true; }
         else if (a == "--mid-shot") { int t = std::atoi(next().c_str()); midShots.emplace(t, next()); interpolation = true; }
         else if (a == "--quiet") g_quiet = true;
@@ -214,6 +215,7 @@ int main(int argc, char** argv) {
     gameapi::Options options;
     options.screenWidth = width;
     options.interpolation = interpolation;
+    options.inputBuffer = inputBuffer;
     options.optionsMenu = optionsMenu;
     gameapi::configure(options);
     gameapi::start(seed, true);
