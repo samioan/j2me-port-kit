@@ -602,12 +602,26 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (wp == VK_F10) { hostKey(VK_F10); return 0; }
             break;
         case WM_KEYDOWN:
+            if (gameapi::textEntryActive() && !(wp >= VK_F1 && wp <= VK_F12)) {
+                // a Form asking for text: Backspace clears (repeats too), Enter selects, Esc the other
+                // command; other keys arrive as WM_CHAR
+                const int code = wp == VK_BACK ? -8 : wp == VK_RETURN ? -5 : wp == VK_ESCAPE ? -7 : 0;
+                if (code != 0) { gameapi::keyPressed(code); gameapi::keyReleased(code); }
+                return 0;
+            }
             if (lp & (1 << 30)) return 0; // auto-repeat
             if (wp >= VK_F1 && wp <= VK_F12) hostKey(static_cast<int>(wp));
             else keyDown(static_cast<int>(wp));
             return 0;
         case WM_KEYUP:
             keyUp(static_cast<int>(wp));
+            return 0;
+        case WM_CHAR:
+            // typed text for a Form (gameapi::textEntryActive), as the character's key code
+            if (gameapi::textEntryActive() && wp >= 32 && wp <= 126) {
+                gameapi::keyPressed(static_cast<int>(wp));
+                gameapi::keyReleased(static_cast<int>(wp));
+            }
             return 0;
 #if GAME_POINTER
         case WM_LBUTTONDOWN: case WM_MOUSEMOVE: case WM_LBUTTONUP: {

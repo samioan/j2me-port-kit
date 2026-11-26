@@ -84,5 +84,8 @@ gameapi::Frame frame();
 // Runs an event handler (key, touch) now, or with Config::inputAtBlock at the game thread's next
 // sleep/yield; `call` must then capture by value.
 void deliver(const char* what, const std::function<void()>& call);
+// While a high-level screen (midp.h Screen: Form, Alert) is current, a key goes to it (typing,
+// its commands) instead of the canvas: delivers it there and returns true. The glue calls it first.
+bool screenKey(int key, bool down);
 
 } // namespace j2me::sched

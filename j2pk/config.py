@@ -42,6 +42,11 @@ DEFAULTS = {
                                         # state the game sets up later): not run at start on either side, not
                                         # in the fingerprint's statics; J2Cpp runs it on entering a constructor
                                         # or static method (their statics must be private to the class)
+    "late_init": [],                    # classes whose static initializer reads what the MIDlet's startApp set
+                                        # up (strings the canvas constructor loads): run right after startApp
+                                        # (and showNotify) on both sides, where the oracle initializes
+                                        # oracle.classes, and fingerprinted as usual; J2Cpp also runs it on
+                                        # entering a constructor or static method, should startApp reach it
 }
 
 ORACLE_KEYS = {"classes", "object_classes", "midlet", "canvas", "state", "pointer", "stop_on_destroy", "threads", "show_notify", "ignore", "walk_canvas_objects", "input", "frame_ms", "audio"}

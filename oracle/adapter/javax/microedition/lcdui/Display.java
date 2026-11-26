@@ -2,10 +2,10 @@ package javax.microedition.lcdui;
 
 public class Display {
     public static Display getDisplay(javax.microedition.midlet.MIDlet m) { return new Display(); }
-    /** The last Displayable set current (EngineOracle's canvas fallback); getCurrent() stays null, as natively. */
+    /** The last Displayable set current (EngineOracle's canvas fallback), and getCurrent() as natively (midp.h). */
     public static Displayable shown;
     public void setCurrent(Displayable d) { shown = d; }
-    public Displayable getCurrent() { return null; }
+    public Displayable getCurrent() { return shown; }
     public boolean vibrate(int ms) { return false; }
     public boolean flashBacklight(int ms) { return false; }
     /**

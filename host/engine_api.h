@@ -60,6 +60,9 @@ void pointerReleased(int x, int y);
 void hideNotify();
 void showNotify();
 bool finished();               // the game reached its exit state
+// A Form or Alert is current (midp.h Screen; defined by the kit's engine_sched.cpp): the host types
+// characters into it instead of sending the bound phone keys.
+bool textEntryActive();
 void shutdown();               // MIDlet.destroyApp: flush the save record
 
 // Introspection used by the host UI, tests and the equivalence checker.

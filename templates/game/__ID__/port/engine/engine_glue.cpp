@@ -18,8 +18,13 @@ bool g_quit = false;
 bool g_started = false;
 Ref<PortMidlet> g_midlet;
 
-// The canvas: what startApp set current.
-PortCanvas* canvas() { return jinstanceof<PortCanvas>(Display::shown) ? jcast<Ref<PortCanvas>>(Display::shown).get() : nullptr; }
+// The canvas: what startApp set current, kept while a high-level screen (a Form, an Alert) is current
+// (EngineOracle keeps the one it found after startApp).
+Ref<PortCanvas> g_canvas;
+PortCanvas* canvas() {
+    if (jinstanceof<PortCanvas>(Display::shown)) g_canvas = jcast<Ref<PortCanvas>>(Display::shown);
+    return g_canvas.get();
+}
 }
 
 int hostCanvasWidth() { return gameapi::kBaseWidth; }
@@ -50,6 +55,7 @@ void start(std::int64_t randomSeed, bool) {
     config.threads = sched::Threads::Services;
     config.canvas = [] { return static_cast<Canvas*>(canvas()); };
     config.run = portRun;
+    Displayable::commandHook = portCommandAction; // a Form's or Alert's commands (gen/game_port.h)
     // the canvas's Runnable, the MIDlet's own (a MIDlet that implements Runnable), or a java.util.Timer's
     // thread (OracleThread.start does the same)
     config.isGameThread = [](const Ref<Object>& r) {
@@ -72,6 +78,7 @@ void start(std::int64_t randomSeed, bool) {
         g_midlet->startApp(); // creates the canvas, starts the game thread, setCurrent
         if (kShowNotifyAtStart)
             if (PortCanvas* c = canvas()) c->showNotify(); // setCurrent shows it (port.json oracle.show_notify)
+        portClinitLate(); // port.json late_init, where EngineOracle initializes oracle.classes
     } catch (JavaThrow& e) {
         hostLog("startApp: " + jutf8(e.ex->toString()));
         if (g_midlet == nullptr) g_quit = true; // the MIDlet could not be created: a phone would not launch it
@@ -89,10 +96,12 @@ bool renderInterpolated(double alpha) { return g_started && sched::renderInterpo
 Frame frame() { return sched::frame(); }
 
 void keyPressed(int key) {
+    if (g_started && sched::screenKey(key, true)) return; // a Form or Alert is current
     if (PortCanvas* c = g_started ? canvas() : nullptr)
         if (GameCanvas::keyEvent(c, key, true)) sched::deliver("keyPressed", [=] { c->keyPressed(key); });
 }
 void keyReleased(int key) {
+    if (g_started && sched::screenKey(key, false)) return;
     if (PortCanvas* c = g_started ? canvas() : nullptr)
         if (GameCanvas::keyEvent(c, key, false)) sched::deliver("keyReleased", [=] { c->keyReleased(key); });
 }

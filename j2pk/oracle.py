@@ -46,10 +46,12 @@ REWRITE = {b"java/lang/System": b"oracle/OracleSyst", b"java/lang/Thread": b"ora
            b"Ljava/lang/Thread;": b"Loracle/OracleThread;", b"java/util/Random": b"oracle/OracleRandom",
            b"Ljava/util/Random;": b"Loracle/OracleRandom;", b"java/util/Timer": b"oracle/OracleTimer",
            b"Ljava/util/Timer;": b"Loracle/OracleTimer;", b"java/util/TimerTask": b"oracle/OracleTimerTask",
-           b"Ljava/util/TimerTask;": b"Loracle/OracleTimerTask;"}
+           b"Ljava/util/TimerTask;": b"Loracle/OracleTimerTask;", b"java/lang/Runtime": b"oracle/OracleRuntime",
+           b"Ljava/lang/Runtime;": b"Loracle/OracleRuntime;"}
 # inside method descriptors too (Timer.schedule(TimerTask, long, long)): only these, so the Thread and
 # Random rewrites stay exactly as they were
-DESC_REWRITE = {b"Ljava/util/TimerTask;": b"Loracle/OracleTimerTask;", b"Ljava/util/Timer;": b"Loracle/OracleTimer;"}
+DESC_REWRITE = {b"Ljava/util/TimerTask;": b"Loracle/OracleTimerTask;", b"Ljava/util/Timer;": b"Loracle/OracleTimer;",
+                b"Ljava/lang/Runtime;": b"Loracle/OracleRuntime;"}
 
 
 def rewrite_system(data: bytes) -> bytes:

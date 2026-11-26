@@ -209,6 +209,13 @@ Setup the oracle needs from the game, all in one place each:
   J2Cpp initializes them on entering a constructor or static method, where the JVM would (a class
   whose static fields other classes read directly is not a candidate). Find them all at once with
   `Class.forName(name, true, null)` over `oracle.classes` on the oracle class path.
+- `late_init` (top level, original class names): classes whose static initializer reads what the
+  MIDlet's `startApp` sets up (the MIDlet instance, strings the canvas constructor loads). The oracle
+  initializes `oracle.classes` after `startApp` (and `showNotify`); natively `portClinitAll` runs
+  before it, so these run in `portClinitLate()` right after, and J2Cpp also initializes them on
+  entering a constructor or static method. Unlike `lazy_init` they stay in the fingerprint.
+  Drakengard: `f`; Orcs & Elves: every class whose initializer reaches `c`; Orcs & Elves II: all
+  but `App`. The sign: an NPE from `clinit` under `portClinitAll` in the checker's first run.
 - `frame_ms` (oracle block): a tick that ends with a paint lasts at least this many ms of game
   clock, on both sides. For a loop that only sleeps a token 1-2 ms and times everything with
   `currentTimeMillis` (Galaxy on Fire: 33); without it a 3 s logo takes 1500 ticks and the host
@@ -221,6 +228,18 @@ Setup the oracle needs from the game, all in one place each:
   one player for both.
 
 The same on both sides by construction (no per-game entry):
+- `Display.getCurrent()` returns what `setCurrent` set (it was null before 2026-11-26; Orcs &
+  Elves II flushes only while its canvas is current).
+- the high-level screens `Form` (with `TextField`, `StringItem`), `Alert`: while one is current the
+  canvas is hidden (`isShown` false, `repaint`/`serviceRepaints` do nothing) and keys go to it
+  (`midp.h` `Screen::key`: printable codes type, -8 deletes, -5/-6/Enter the first command, -7 the
+  second, through the generated `portCommandAction`). The kit draws it; the Windows host types
+  into it (`gameapi::textEntryActive`). Drakengard asks for a high-score name this way.
+- a `flushGraphics`/`serviceRepaints` from outside the game thread (`startApp`, a service thread)
+  paints without ending the tick (Orcs & Elves flushes in its canvas constructor).
+- `Runtime.freeMemory/totalMemory` are the native constants in the oracle too (`OracleRuntime`);
+  `microedition.locale` is "en" in the checker and the oracle, as on every host.
+- a boxed value or String held in an Object field is fingerprinted by value on both sides.
 - class initialization as in the JVM: each `clinit()` runs once, after its superclass, and a static
   initializer statement that touches another game class (static field or call, `new`) initializes
   it there first. A cycle (Asphalt 6: `g` reads `h.K`, `h` reads `g.au`) then runs as on the phone;

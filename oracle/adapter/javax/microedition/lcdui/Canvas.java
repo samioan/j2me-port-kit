@@ -15,9 +15,10 @@ public abstract class Canvas extends Displayable {
     protected void hideNotify() {}
     protected void showNotify() {}
     protected void sizeChanged(int w, int h) {}
-    public final void repaint() { oracle.OracleThread.repaintPending = true; }
-    public final void repaint(int x, int y, int w, int h) { oracle.OracleThread.repaintPending = true; }
-    public final void serviceRepaints() { oracle.OracleThread.service(this); }
+    // While a Screen (Form, Alert) is current the canvas is hidden: repaint and serviceRepaints do nothing (midp.h).
+    public final void repaint() { if (!Screen.current()) oracle.OracleThread.repaintPending = true; }
+    public final void repaint(int x, int y, int w, int h) { if (!Screen.current()) oracle.OracleThread.repaintPending = true; }
+    public final void serviceRepaints() { if (!Screen.current()) oracle.OracleThread.service(this); }
     /** For the oracle's scheduler (oracle.OracleThread): paint is protected. */
     public final void oraclePaint(Graphics g) { paint(g); }
     public void setFullScreenMode(boolean b) {}

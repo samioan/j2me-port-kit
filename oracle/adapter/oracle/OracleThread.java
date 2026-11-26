@@ -21,6 +21,9 @@ import javax.microedition.lcdui.Graphics;
  */
 public class OracleThread {
     public static Runnable target;
+    /** The game thread once EngineOracle started it: a paint from any other thread (a service thread,
+     *  startApp) reaches the screen without ending the tick (engine_sched's offGameThread). */
+    public static volatile java.lang.Thread gameThread;
     public static Canvas canvas;
     public static Graphics graphics;
     public static boolean repaintPending;
@@ -147,7 +150,7 @@ public class OracleThread {
 
     public static void service(Canvas c) {
         paintNow(c);
-        if (current.get() != null) return; // from a service thread: paint only (engine_sched the same)
+        if (offGameThread()) return; // from a service thread or startApp: paint only (engine_sched the same)
         frameFloor();
         endTick();
     }
@@ -161,10 +164,12 @@ public class OracleThread {
         repaintPending = false;
         // from a service thread (Galaxy on Fire's loading screen): the buffer reaches the screen and
         // the thread goes on; only the game thread's flush ends the tick (engine_sched the same)
-        if (current.get() != null) return;
+        if (offGameThread()) return;
         frameFloor();
         endTick();
     }
+
+    static boolean offGameThread() { return current.get() != null || java.lang.Thread.currentThread() != gameThread; }
 
     static void paintNow(Canvas c) {
         repaintPending = false;

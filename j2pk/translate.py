@@ -227,12 +227,19 @@ def port_header(port) -> str:
     sources = {n: (port.src / f"{n}.java").read_text(encoding="utf-8")
                for n in emitted if (port.src / f"{n}.java").exists()}
     lazy = {names.get(c, c) for c in port.lazy_init}
-    lines += [f"    {c}::clinit();" for c in clinit_order(emitted, sources) if c not in lazy]
+    late = [names.get(c, c) for c in port.late_init]
+    lines += [f"    {c}::clinit();" for c in clinit_order(emitted, sources) if c not in lazy and c not in late]
     clashing = clashing_fields(sources.values())
     # then the port's own classes (tools/port_java: PortConfig, PortMenu...), which read the game's
     port_classes = sorted(p.stem for p in (port.tools / "port_java").glob("*.java")
                           if p.stem not in port.emit and p.stem not in port.native_stubs)
     lines += [f"    {c}::clinit();" for c in port_classes]
+    lines += ["}"]
+    # port.json late_init: after startApp and showNotify, where EngineOracle initializes oracle.classes
+    lines += ["", "// port.json late_init: classes whose initializer reads what startApp set up; the glue runs",
+              "// this after startApp (and showNotify), as the oracle initializes them.",
+              "inline void portClinitLate() {"]
+    lines += [f"    {c}::clinit();" for c in late]
     lines += ["}"]
     # Runnables: the emitted classes whose source implements Runnable (the generated classes share
     # no run() base, so a started thread is dispatched by type).
@@ -249,6 +256,19 @@ def port_header(port) -> str:
     # a java.util.Timer's thread (jrt.h TimerThread), which runs the game's TimerTask
     lines += ["    if (jinstanceof<TimerThread>(r)) { jcast<Ref<TimerThread>>(r)->run(); return; }"]
     lines += ["    (void)r;", "}"]
+    # CommandListeners: the emitted classes whose source implements CommandListener, for a high-level
+    # screen's commands (midp.h Screen::fire; Displayable::commandHook, set by the glue).
+    listeners = []
+    for n in emitted:
+        path = port.src / f"{n}.java"
+        if path.exists() and re.search(r"\bclass\s+" + re.escape(n) + r"\b[^{]*\bimplements\b[^{]*\bCommandListener\b",
+                                       path.read_text(encoding="utf-8", errors="replace")):
+            listeners.append(n)
+    lines += ["", "// Calls a CommandListener of the game's commandAction (a Form's or Alert's command).",
+              "inline void portCommandAction(const Ref<Object>& l, const Ref<Object>& c, const Ref<Object>& d) {"]
+    lines += [f"    if (jinstanceof<{n}>(l)) {{ jcast<Ref<{n}>>(l)->commandAction(jcast<Ref<Command>>(c), "
+              f"jcast<Ref<Displayable>>(d)); return; }}" for n in listeners]
+    lines += ["    (void)l; (void)c; (void)d;", "}"]
     lines += ["", "// port.json oracle.show_notify: call the canvas's showNotify after startApp, as the phone does",
               "// when setCurrent shows it (EngineOracle does the same).",
               f"constexpr bool kShowNotifyAtStart = {'true' if o.get('show_notify') else 'false'};",
@@ -353,7 +373,7 @@ def main(port, argv) -> int:
         staging = tmp / "gen"
         order = tmp / "field_order.txt"
         order.write_text(field_order(port, javatools.jdk_tool("javap")), encoding="utf-8")
-        lazy = ",".join(class_names(port).get(c, c) for c in port.lazy_init)
+        lazy = ",".join(class_names(port).get(c, c) for c in [*port.lazy_init, *port.late_init])
         run([java, *EXPORTS, f"-Dj2cpp.fieldOrder={order}", f"-Dj2cpp.lazy={lazy}", "-cp", tool, "J2Cpp", classpath, staging, emit,
              *sorted(work.glob("*.java"))])
         (staging / "game_port.h").write_text(port_header(port), encoding="utf-8", newline="\n")

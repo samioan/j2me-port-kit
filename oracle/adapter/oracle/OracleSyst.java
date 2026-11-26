@@ -11,7 +11,10 @@ public final class OracleSyst {
     public static final java.io.PrintStream err = System.err;
     public static long currentTimeMillis() { return now; }
     public static void arraycopy(Object a, int b, Object c, int d, int e) { System.arraycopy(a, b, c, d, e); }
-    public static String getProperty(String key) { return System.getProperty("oracle.sys." + key); }
+    /** oracle.sys.KEY; microedition.locale is "en" by default, as every host and the checker report. */
+    public static String getProperty(String key) {
+        return System.getProperty("oracle.sys." + key, "microedition.locale".equals(key) ? "en" : null);
+    }
     public static void gc() {}
     public static int identityHashCode(Object o) { return System.identityHashCode(o); }
     /**

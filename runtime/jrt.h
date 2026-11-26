@@ -387,6 +387,7 @@ struct StringBuffer : Object {
     void setLength(jint n);
     jint length() { return static_cast<jint>(s.size()); }
     jchar charAt(jint i);
+    void setCharAt(jint i, jchar c);
     void getChars(jint srcBegin, jint srcEnd, const Arr<jchar>& dst, jint dstBegin);
     Ref<String> toString() override;
 };
@@ -424,6 +425,10 @@ struct EOFException : IOException {
 struct IllegalArgumentException : RuntimeException {
     IllegalArgumentException() { kind = "java.lang.IllegalArgumentException"; }
     explicit IllegalArgumentException(const Ref<String>& m) : RuntimeException(m) { kind = "java.lang.IllegalArgumentException"; }
+};
+struct NumberFormatException : IllegalArgumentException {
+    NumberFormatException() { kind = "java.lang.NumberFormatException"; }
+    explicit NumberFormatException(const Ref<String>& m) : IllegalArgumentException(m) { kind = "java.lang.NumberFormatException"; }
 };
 struct IllegalStateException : RuntimeException {
     IllegalStateException() { kind = "java.lang.IllegalStateException"; }
@@ -782,6 +787,12 @@ struct Vector : Object {
     void removeAllElements() { items.clear(); }
     jint indexOf(const Ref<Object>& o);
     jboolean contains(const Ref<Object>& o) { return indexOf(o) >= 0; }
+    // copyInto(Object[]): each element checked like an array store (a String[] takes only Strings)
+    template<class A> void copyInto(const A& array) {
+        const jint n = size();
+        if (n > array.length()) throwIndex(n - 1, array.length());
+        for (jint i = 0; i < n; ++i) array[i] = jcast<typename A::elem_type>(items[static_cast<std::size_t>(i)]);
+    }
 };
 
 // ---------------------------------------------------------------- java.io
@@ -878,6 +889,10 @@ struct DataOutputStream : OutputStream {
     void writeUTF(const Ref<String>& s);
     jint size() { return written; }
 };
+// java.io.DataInput / DataOutput: interfaces are not base classes in the translation, and the only
+// implementations a CLDC game has are the data streams.
+using DataInput = DataInputStream;
+using DataOutput = DataOutputStream;
 
 struct Class : Object {
     Ref<InputStream> getResourceAsStream(const Ref<String>& name);
@@ -926,7 +941,17 @@ struct StateSink {
         for (char16_t c : v.get()->s) h = mix(h, c);
         return h;
     }
-    template<class T> static std::uint64_t value(const Ref<T>& v) { return v.p ? 1 : 0; }
+    // Other objects as the oracle's value(Object): a boxed value or a String by its contents, whatever
+    // the field's declared type (an Integer used as a lock: Orcs & Elves' m.a), anything else 1.
+    template<class T> static std::uint64_t value(const Ref<T>& v) {
+        Object* o = v.p;
+        if (o == nullptr) return 0;
+        if (auto* x = dynamic_cast<Integer*>(o)) return value(x->value);
+        if (auto* x = dynamic_cast<Long*>(o)) return value(x->value);
+        if (auto* x = dynamic_cast<Boolean*>(o)) return value(x->value);
+        if (auto* x = dynamic_cast<String*>(o)) return value(Ref<String>(x));
+        return 1;
+    }
     template<class T> static std::uint64_t value(const Arr<T>& v) {
         if (!v.p) return 0;
         std::uint64_t h = mix(kSeed, static_cast<std::uint64_t>(v.p->len));

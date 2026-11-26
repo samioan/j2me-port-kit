@@ -4,6 +4,7 @@
 #pragma once
 #include "jrt.h"
 
+#include <algorithm>
 #include <deque>
 
 namespace j2me {
@@ -152,11 +153,11 @@ int hostCanvasHeight();
 struct Displayable;
 struct Display : Object {
     static Ref<Display> getDisplay(const Ref<Object>&) { return jnew<Display>(); }
-    // The last Displayable set current, for the glue (the canvas a pending repaint paints). The game's
-    // getCurrent() still returns null, as every port has always had it.
+    // The last Displayable set current: the glue's canvas, and getCurrent() as on a phone (Orcs &
+    // Elves II flushes only while its canvas is current). Before kit 2026-11 getCurrent() was null.
     static inline Ref<Object> shown{};
     void setCurrent(const Ref<Object>& d) { shown = d; }
-    Ref<Displayable> getCurrent() { return nullptr; }
+    Ref<Displayable> getCurrent();
     jboolean vibrate(jint) { return false; }
     jboolean flashBacklight(jint) { return false; }
     // callSerially: the calls run in order on the game thread once its run() returns (engine_sched.cpp),
@@ -184,10 +185,112 @@ struct Displayable : Object {
     virtual ~Displayable() = default;
     jint getWidth() { return hostCanvasWidth(); }
     jint getHeight() { return hostCanvasHeight(); }
-    jboolean isShown() { return true; }
-    void addCommand(const Ref<Object>&) {}
-    void removeCommand(const Ref<Object>&) {}
-    void setCommandListener(const Ref<Object>&) {}
+    // A Canvas is shown unless a Screen (Form, Alert) is current; a Screen while it is current.
+    jboolean isShown();
+    // Commands and the listener are kept: a Screen fires them from keys (Screen::key). A Canvas's
+    // commands are never fired (a desktop has no command bar), as before.
+    std::vector<Ref<Object>> commands;
+    Ref<Object> listener;
+    Ref<String> title;
+    void addCommand(const Ref<Object>& c) {
+        if (c != nullptr && std::find(commands.begin(), commands.end(), c) == commands.end()) commands.push_back(c);
+    }
+    void removeCommand(const Ref<Object>& c) {
+        commands.erase(std::remove(commands.begin(), commands.end(), c), commands.end());
+    }
+    void setCommandListener(const Ref<Object>& l) { listener = l; }
+    Ref<String> getTitle() { return title; }
+    void setTitle(const Ref<String>& t) { title = t; }
+    // Calls listener.commandAction(command, displayable): the generated portCommandAction (gen/game_port.h,
+    // the emitted classes implementing CommandListener), set by the glue.
+    static inline void (*commandHook)(const Ref<Object>& listener, const Ref<Object>& command, const Ref<Object>& displayable) = nullptr;
+};
+
+// javax.microedition.lcdui high-level screens, for games that ask for a name (a high score) or show
+// an error: Form with TextFields and StringItems, Alert. While one is current (Display::shown) the
+// canvas is not shown (isShown false, repaint and serviceRepaints do nothing, as on a phone) and key
+// events go to the screen (Screen::key): a printable character code types into the Form's first
+// TextField, -8 (Clear) or 8 deletes the last character, -5/-6/10/13 fire the first command and -7
+// the second, through the listener's commandAction. kit/oracle/adapter's Screen does the same. The
+// host draws the screen (Screen::paintScreen, engine_sched) and sends typed characters as key codes.
+struct Screen : Displayable {
+    // Whether a Screen is current (the canvas is hidden).
+    static bool current();
+    void key(jint code, bool down);
+    void fire(std::size_t index);
+    virtual void typed(jint) {}
+    virtual void erase() {}
+    virtual void paintScreen(Graphics& g, jint width, jint height) = 0;
+};
+struct Item : Object {
+    Ref<String> label;
+    Item() = default;
+    explicit Item(const Ref<String>& l) : label(l) {}
+    Ref<String> getLabel() { return label; }
+    void setLabel(const Ref<String>& l) { label = l; }
+};
+struct StringItem : Item {
+    Ref<String> text;
+    StringItem(const Ref<String>& l, const Ref<String>& t) : Item(l), text(t) {}
+    Ref<String> getText() { return text; }
+    void setText(const Ref<String>& t) { text = t; }
+};
+struct TextField : Item {
+    static constexpr jint ANY = 0, EMAILADDR = 1, NUMERIC = 2, PHONENUMBER = 3, URL = 4, DECIMAL = 5,
+                          PASSWORD = 0x10000, UNEDITABLE = 0x20000, SENSITIVE = 0x40000, NON_PREDICTIVE = 0x80000,
+                          INITIAL_CAPS_WORD = 0x100000, INITIAL_CAPS_SENTENCE = 0x200000, CONSTRAINT_MASK = 0xFFFF;
+    std::u16string text;
+    jint maxSize, constraints;
+    TextField(const Ref<String>& l, const Ref<String>& t, jint max, jint c);
+    Ref<String> getString() { return jstr(text); }
+    void setString(const Ref<String>& t);
+    jint size() { return static_cast<jint>(text.size()); }
+    jint getMaxSize() { return maxSize; }
+    jint setMaxSize(jint m);
+    jint getConstraints() { return constraints; }
+    void setConstraints(jint c) { constraints = c; }
+    jint getCaretPosition() { return size(); }
+    // a typed character, if the constraints take it and there is room
+    void typed(jint code);
+};
+struct Form : Screen {
+    std::vector<Ref<Item>> items;
+    explicit Form(const Ref<String>& t) { title = t; }
+    jint append(const Ref<Item>& item) { items.push_back(item); return static_cast<jint>(items.size()) - 1; }
+    jint append(const Ref<String>& s) { return append(jnew<StringItem>(nullptr, s)); }
+    Ref<Item> get(jint i);
+    void set(jint i, const Ref<Item>& item) { get(i); items[static_cast<std::size_t>(i)] = item; }
+    void insert(jint i, const Ref<Item>& item);
+    void delete_(jint i) { get(i); items.erase(items.begin() + i); }
+    void deleteAll() { items.clear(); }
+    jint size() { return static_cast<jint>(items.size()); }
+    TextField* field();
+    void typed(jint code) override { if (TextField* f = field()) f->typed(code); }
+    void erase() override { if (TextField* f = field(); f != nullptr && !f->text.empty()) f->text.pop_back(); }
+    void paintScreen(Graphics& g, jint width, jint height) override;
+};
+struct AlertType : Object {
+    jint kind;
+    explicit AlertType(jint k) : kind(k) {}
+    jboolean playSound(const Ref<Object>&) { return false; }
+    static inline Ref<AlertType> INFO = jnew<AlertType>(1), WARNING = jnew<AlertType>(2), ERROR = jnew<AlertType>(3),
+                                 ALARM = jnew<AlertType>(4), CONFIRMATION = jnew<AlertType>(5);
+};
+struct Alert : Screen {
+    static constexpr jint FOREVER = -2;
+    Ref<String> text;
+    Ref<AlertType> type;
+    jint timeout = 2000;
+    explicit Alert(const Ref<String>& t) { title = t; }
+    Alert(const Ref<String>& t, const Ref<String>& s, const Ref<Object>&, const Ref<AlertType>& k) : text(s), type(k) { title = t; }
+    Ref<String> getString() { return text; }
+    void setString(const Ref<String>& s) { text = s; }
+    jint getTimeout() { return timeout; }
+    void setTimeout(jint t) { timeout = t; }
+    jint getDefaultTimeout() { return 2000; }
+    Ref<AlertType> getType() { return type; }
+    void setType(const Ref<AlertType>& k) { type = k; }
+    void paintScreen(Graphics& g, jint width, jint height) override;
 };
 
 struct Canvas : Displayable {
@@ -206,9 +309,10 @@ struct Canvas : Displayable {
     virtual void sizeChanged(jint, jint) {}
     // repaint() asks for a paint at the thread's next yield/sleep; serviceRepaints() paints now. Both
     // go through the glue (repaintHook / serviceHook), which runs paint and ends the tick.
-    void repaint() { repaintPending = true; }
-    void repaint(jint, jint, jint, jint) { repaintPending = true; }
-    void serviceRepaints() { if (serviceHook) serviceHook(this); }
+    // While a Screen is current the canvas is hidden: repaint and serviceRepaints do nothing.
+    void repaint() { if (!Screen::current()) repaintPending = true; }
+    void repaint(jint, jint, jint, jint) { if (!Screen::current()) repaintPending = true; }
+    void serviceRepaints() { if (serviceHook && !Screen::current()) serviceHook(this); }
     static inline bool repaintPending = false;
     static inline void (*serviceHook)(Canvas* canvas) = nullptr;
     void setFullScreenMode(jboolean) {}

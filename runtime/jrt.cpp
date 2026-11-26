@@ -363,6 +363,10 @@ jchar StringBuffer::charAt(jint i) {
     if (i < 0 || i >= length()) throwJava("java.lang.StringIndexOutOfBoundsException", std::to_string(i));
     return s[static_cast<std::size_t>(i)];
 }
+void StringBuffer::setCharAt(jint i, jchar c) {
+    if (i < 0 || i >= length()) throwJava("java.lang.StringIndexOutOfBoundsException", std::to_string(i));
+    s[static_cast<std::size_t>(i)] = static_cast<char16_t>(c);
+}
 void StringBuffer::getChars(jint srcBegin, jint srcEnd, const Arr<jchar>& dst, jint dstBegin) {
     if (srcBegin < 0 || srcBegin > srcEnd || srcEnd > length())
         throwJava("java.lang.StringIndexOutOfBoundsException", std::to_string(srcBegin < 0 ? srcBegin : srcEnd));

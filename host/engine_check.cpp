@@ -110,7 +110,12 @@ std::string hostAppProperty(const std::string& key) {
     const char* v = j2mehost::appProperty(key);  // the game's manifest (game_host.h), as the oracle's SYS_PROPS
     return v ? v : "";
 }
-std::string hostSystemProperty(const std::string& key) { return key == "microedition.platform" ? j2mehost::kPlatform : ""; }
+// As the hosts (host_win32/sdl/android): the platform, and English (OracleSyst the same).
+std::string hostSystemProperty(const std::string& key) {
+    if (key == "microedition.platform") return j2mehost::kPlatform;
+    if (key == "microedition.locale") return "en";
+    return "";
+}
 void hostAudioStop(int channel) { g_audio[channel & 1] = false; }
 bool hostAudioPlaying(int channel) { return g_audio[channel & 1]; }
 // No host settings in the headless driver: the options menu shows empty pages, or stand-ins (--sample-settings).

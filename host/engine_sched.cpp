@@ -77,8 +77,22 @@ void frameFloor() {
     }
 }
 
+// A high-level screen (midp.h Screen: a Form asking for a name, an Alert) is drawn by the phone,
+// not by the game: draw it over the screen at the tick end while it is current.
+void paintScreen() {
+    if (!Screen::current() || g_screen == nullptr) return;
+    try {
+        static_cast<Screen*>(Display::shown.p)->paintScreen(*g_graphics.get(), g_screen->width, g_screen->height);
+    } catch (JavaThrow& e) {
+        hostLog("uncaught in screen paint: " + jutf8(e.ex->toString()));
+    }
+    recorderDrop();
+    g_recordedTicks = 0;
+}
+
 void endTick() {
     runServices();
+    paintScreen();
     if (g_config.boundary) g_config.boundary();
     g_lastTickMs = g_clock - g_boundary;
     g_boundary = g_clock;
@@ -165,9 +179,13 @@ void onSleep(jlong ms) {
 // A paint from a service thread only paints; the game thread's ends the tick (OracleThread the same).
 bool inService() { return g_currentService != nullptr && fiber::current() == g_currentService->fiber; }
 
+// A paint from outside the game thread (a service thread, or startApp before the game fiber runs:
+// Orcs & Elves' GameCanvas flushes in its constructor) reaches the screen without ending the tick.
+bool offGameThread() { return inService() || g_gameFiber == nullptr || fiber::current() != g_gameFiber; }
+
 void onService(Canvas* canvas) {
     paintNow(canvas);
-    if (inService()) return;
+    if (offGameThread()) return;
     frameFloor();
     endTick();
 }
@@ -183,7 +201,7 @@ struct FlushPaint : Canvas {
 void onFlush(GameCanvas* canvas) {
     FlushPaint flush(canvas);
     paintNow(&flush);
-    if (inService()) return;
+    if (offGameThread()) return;
     frameFloor();
     endTick();
 }
@@ -310,6 +328,13 @@ gameapi::Frame frame() {
     return f;
 }
 
+bool screenKey(int key, bool down) {
+    if (!Screen::current()) return false;
+    Ref<Screen> screen = jcast<Ref<Screen>>(Display::shown);
+    deliver(down ? "screenKeyPressed" : "screenKeyReleased", [screen, key, down] { screen->key(key, down); });
+    return true;
+}
+
 void deliver(const char* what, const std::function<void()>& call) {
     if (g_config.inputAtBlock && g_gameFiber && !g_threadDone) {
         g_pendingInput.emplace_back(what, call);
@@ -319,3 +344,9 @@ void deliver(const char* what, const std::function<void()>& call) {
 }
 
 } // namespace j2me::sched
+
+namespace gameapi {
+// A high-level screen (a Form asking for a name) is current: the host sends typed characters as key
+// codes (Screen::key), Backspace as Clear (-8), Enter as select and Esc as the second command.
+bool textEntryActive() { return j2me::Screen::current(); }
+} // namespace gameapi

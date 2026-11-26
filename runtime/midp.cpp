@@ -1680,4 +1680,162 @@ void recordPixels(Graphics& g, jint x, jint y, jint w, jint h) {
             rgb[row * w + col] = static_cast<jint>(img->pixels[static_cast<std::size_t>((y + row) * img->width + x + col)]);
     recordRgbOp(g, rgb, 0, w, x, y, w, h, false);
 }
+Ref<Displayable> Display::getCurrent() {
+    return jinstanceof<Displayable>(shown) ? Ref<Displayable>(static_cast<Displayable*>(shown.p)) : Ref<Displayable>();
+}
+
+// ---- high-level screens (midp.h Screen): the same rules as kit/oracle/adapter's Screen -------------
+jboolean Displayable::isShown() {
+    if (!Screen::current()) return dynamic_cast<Screen*>(this) == nullptr;
+    return Display::shown.p == this;
+}
+bool Screen::current() { return jinstanceof<Screen>(Display::shown); }
+
+void Screen::fire(std::size_t index) {
+    if (index >= commands.size() || listener == nullptr || commandHook == nullptr) return;
+    Ref<Object> command = commands[index];
+    Ref<Object> self(this);
+    commandHook(listener, command, self);
+}
+
+void Screen::key(jint code, bool down) {
+    if (!down) return;
+    if (code == -8 || code == 8) erase();
+    else if (code == -5 || code == -6 || code == 10 || code == 13) fire(0);
+    else if (code == -7) fire(commands.size() > 1 ? 1 : 0);
+    else if (code >= 32 && code <= 126) typed(code);
+}
+
+TextField::TextField(const Ref<String>& l, const Ref<String>& t, jint max, jint c) : Item(l), maxSize(max), constraints(c) {
+    if (max <= 0) throwJava("java.lang.IllegalArgumentException", "");
+    setString(t);
+}
+void TextField::setString(const Ref<String>& t) {
+    std::u16string v = t != nullptr ? t.get()->s : std::u16string();
+    if (static_cast<jint>(v.size()) > maxSize) throwJava("java.lang.IllegalArgumentException", "");
+    text = v;
+}
+jint TextField::setMaxSize(jint m) {
+    if (m <= 0) throwJava("java.lang.IllegalArgumentException", "");
+    maxSize = m;
+    if (static_cast<jint>(text.size()) > m) text.resize(static_cast<std::size_t>(m));
+    return m;
+}
+void TextField::typed(jint code) {
+    if ((constraints & UNEDITABLE) != 0 || static_cast<jint>(text.size()) >= maxSize) return;
+    const jint kind = constraints & CONSTRAINT_MASK;
+    const bool digit = code >= '0' && code <= '9';
+    if (kind == NUMERIC && !digit && !(code == '-' && text.empty())) return;
+    if (kind == PHONENUMBER && !digit && code != '+' && code != '*' && code != '#') return;
+    if (kind == DECIMAL && !digit && code != '.' && !(code == '-' && text.empty())) return;
+    text.push_back(static_cast<char16_t>(code));
+}
+
+Ref<Item> Form::get(jint i) {
+    if (i < 0 || i >= size()) throwIndex(i, size());
+    return items[static_cast<std::size_t>(i)];
+}
+void Form::insert(jint i, const Ref<Item>& item) {
+    if (i < 0 || i > size()) throwIndex(i, size());
+    items.insert(items.begin() + i, item);
+}
+TextField* Form::field() {
+    for (auto& it : items)
+        if (jinstanceof<TextField>(it)) return static_cast<TextField*>(it.p);
+    return nullptr;
+}
+
+namespace {
+// The phone's own look for a high-level screen: title bar, the items, the command labels on the soft keys.
+void screenFrame(Graphics& g, Screen& s, jint w, jint h, const Ref<Font>& font, const Ref<Font>& bold) {
+    g.tx = g.ty = 0;
+    g.setClip(0, 0, w, h);
+    g.setColor(0xffffff);
+    g.fillRect(0, 0, w, h);
+    const jint fh = font->getHeight(), bh = bold->getHeight();
+    g.setColor(0x1f3f7f);
+    g.fillRect(0, 0, w, bh + 4);
+    g.setColor(0xffffff);
+    g.setFont(bold);
+    if (s.title != nullptr) g.drawString(s.title, 3, 2, 20);
+    g.setColor(0xd8d8d8);
+    g.fillRect(0, h - fh - 4, w, fh + 4);
+    g.setColor(0x000000);
+    g.setFont(font);
+    for (std::size_t i = 0; i < s.commands.size() && i < 2; ++i) {
+        Command* c = dynamic_cast<Command*>(s.commands[i].p);
+        if (c == nullptr || c->label == nullptr) continue;
+        if (i == 0) g.drawString(c->label, 3, h - 2, 36);
+        else g.drawString(c->label, w - 3, h - 2, 40);
+    }
+}
+// Word-wrapped text from y; returns the y below it.
+jint wrapText(Graphics& g, const std::u16string& text, jint x, jint y, jint w, const Ref<Font>& font) {
+    const jint fh = font->getHeight();
+    std::u16string line;
+    std::size_t i = 0;
+    while (i <= text.size()) {
+        std::size_t j = i;
+        while (j < text.size() && text[j] != u' ' && text[j] != u'\n') ++j;
+        std::u16string word = text.substr(i, j - i);
+        std::u16string tryLine = line.empty() ? word : line + u" " + word;
+        if (!line.empty() && font->stringWidth(jstr(tryLine)) > w) {
+            g.drawString(jstr(line), x, y, 20);
+            y += fh;
+            line = word;
+        } else {
+            line = tryLine;
+        }
+        if (j < text.size() && text[j] == u'\n') {
+            g.drawString(jstr(line), x, y, 20);
+            y += fh;
+            line.clear();
+        }
+        i = j + 1;
+    }
+    if (!line.empty()) {
+        g.drawString(jstr(line), x, y, 20);
+        y += fh;
+    }
+    return y;
+}
+}
+
+void Form::paintScreen(Graphics& g, jint w, jint h) {
+    Ref<Font> font = Font::getFont(Font::FACE_SYSTEM, Font::STYLE_PLAIN, Font::SIZE_SMALL);
+    Ref<Font> bold = Font::getFont(Font::FACE_SYSTEM, Font::STYLE_BOLD, Font::SIZE_SMALL);
+    screenFrame(g, *this, w, h, font, bold);
+    const jint fh = font->getHeight();
+    jint y = bold->getHeight() + 8;
+    TextField* focus = field();
+    for (auto& it : items) {
+        g.setColor(0x000000);
+        g.setFont(font);
+        if (it->label != nullptr) y = wrapText(g, it->label.get()->s, 4, y, w - 8, font);
+        if (auto* sf = dynamic_cast<StringItem*>(it.p)) {
+            if (sf->text != nullptr) y = wrapText(g, sf->text.get()->s, 4, y, w - 8, font);
+        } else if (auto* tf = dynamic_cast<TextField*>(it.p)) {
+            std::u16string shown = (tf->constraints & TextField::PASSWORD) ? std::u16string(tf->text.size(), u'*') : tf->text;
+            g.setColor(tf == focus ? 0x1f3f7f : 0x808080);
+            g.drawRect(4, y + 1, w - 9, fh + 3);
+            g.setColor(0x000000);
+            g.drawString(jstr(shown), 7, y + 3, 20);
+            if (tf == focus) {
+                const jint cx = 7 + font->stringWidth(jstr(shown));
+                g.drawLine(cx, y + 3, cx, y + 2 + fh);
+            }
+            y += fh + 8;
+        }
+        y += 2;
+    }
+}
+
+void Alert::paintScreen(Graphics& g, jint w, jint h) {
+    Ref<Font> font = Font::getFont(Font::FACE_SYSTEM, Font::STYLE_PLAIN, Font::SIZE_SMALL);
+    Ref<Font> bold = Font::getFont(Font::FACE_SYSTEM, Font::STYLE_BOLD, Font::SIZE_SMALL);
+    screenFrame(g, *this, w, h, font, bold);
+    g.setColor(0x000000);
+    g.setFont(font);
+    if (text != nullptr) wrapText(g, text.get()->s, 4, bold->getHeight() + 8, w - 8, font);
+}
 } // namespace j2me

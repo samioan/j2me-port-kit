@@ -275,7 +275,9 @@ public final class EngineOracle {
         field(scheduler, "graphics").set(null, new javax.microedition.lcdui.Graphics(width, height));
         Class<?> midletClass = Class.forName(n(required("oracle.midlet")), true, boot);
         Object midlet = midletClass.getDeclaredConstructor().newInstance();
-        Class<?> game = Class.forName(n(required("oracle.canvas")), true, boot);
+        // loaded, not initialized: the JVM initializes the canvas class when startApp makes the canvas
+        // (Orcs & Elves' canvas initializer reads the MIDlet startApp sets)
+        Class<?> game = Class.forName(n(required("oracle.canvas")), false, boot);
         Method startApp = midletClass.getDeclaredMethod("startApp");
         startApp.setAccessible(true);
         startApp.invoke(midlet); // creates the canvas, starts the game thread, setCurrent
@@ -341,6 +343,7 @@ public final class EngineOracle {
             toHost.release();
         });
         thread.setDaemon(true);
+        field(scheduler, "gameThread").set(null, thread); // paints from other threads do not end ticks
         thread.start();
 
         Field state = null;
@@ -369,6 +372,24 @@ public final class EngineOracle {
                     // (OracleThread.pendingInput; the native glue's sched::deliver does the same)
                     final Method call;
                     final Object[] callArgs;
+                    // a high-level screen (Form, Alert) is current: a key goes to it, not the canvas
+                    // (the native glue's sched::screenKey, checked when the host sends the key)
+                    if ((ev[1].equals("+") || ev[1].equals("-")) && javax.microedition.lcdui.Screen.current()) {
+                        final javax.microedition.lcdui.Screen screen = (javax.microedition.lcdui.Screen) javax.microedition.lcdui.Display.shown;
+                        final int code = Integer.parseInt(ev[2]);
+                        final boolean down = ev[1].equals("+");
+                        final String label = String.join(" ", ev);
+                        Runnable event = () -> {
+                            try {
+                                screen.oracleKey(code, down);
+                            } catch (RuntimeException e) {
+                                System.err.println("uncaught in event " + label + ": " + e);
+                            }
+                        };
+                        if (inputAtBlock && !done[0]) oracle.OracleThread.pendingInput.add(event);
+                        else event.run();
+                        continue;
+                    }
                     switch (ev[1]) {
                         case "+":
                             call = oracleKey(canvas, Integer.parseInt(ev[2]), true) ? keyPressed : null;
