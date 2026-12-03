@@ -21,7 +21,10 @@ public final class OracleSyst {
      * Class.getResourceAsStream in the game's class files (kit/java/SpinYield.java rewrites the call):
      * a resource in a folder (/d/s.bin) is not reachable through java.base, where the oracle puts the
      * root files; the data folder is also on the boot class path. A relative name resolves against
-     * the class's package, as in Java.
+     * the class's package, as in Java. The stream is a ByteArrayInputStream over the whole file, as
+     * the native runtime's (jrt.cpp Class::getResourceAsStream): a JDK BufferedInputStream skips only
+     * what it has buffered, and Zombie Infection's pack reader (skip to an entry, then read) read the
+     * wrong bytes in the oracle only.
      */
     public static java.io.InputStream resource(Class<?> c, String name) {
         if (name == null) throw new NullPointerException();
@@ -34,6 +37,12 @@ public final class OracleSyst {
             if (dot > 0) path = cn.substring(0, dot).replace('.', '/') + "/" + path;
         }
         java.io.InputStream in = ClassLoader.getSystemResourceAsStream(path);
-        return in != null ? in : c.getResourceAsStream(name);
+        if (in == null) in = c.getResourceAsStream(name);
+        if (in == null) return null;
+        try (java.io.InputStream src = in) {
+            return new java.io.ByteArrayInputStream(src.readAllBytes());
+        } catch (java.io.IOException e) {
+            return null;
+        }
     }
 }

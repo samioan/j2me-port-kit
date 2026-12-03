@@ -314,9 +314,10 @@ def port_header(port) -> str:
             p = line.split()
             if len(p) == 3 and p[0] == "field":
                 renamed[p[1].split(":")[0]] = p[2]
+                renamed[p[1]] = p[2]  # Class.field:DESC, one of several same-named fields
         for entry in o.get("ignore") or []:
             cls, _, fld = entry.partition(".")
-            ignored.append(f"{cls}.{renamed.get(entry, fld)}")
+            ignored.append(f"{cls}.{renamed.get(entry, fld.split(':')[0])}")
         if ignored:
             lines.append("    sink.ignored = {" + ", ".join(f'"{x}"' for x in ignored) + "};")
         for c in o["classes"]:

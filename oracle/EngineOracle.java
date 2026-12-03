@@ -44,7 +44,8 @@ import java.util.Map;
  *                          audio (WAV) on a channel of its own beside the music, for a handset that
  *                          mixed them (adapter com.nokia.mid.sound.Sound; native midp.h g_audioMixed)
  *   oracle.ignore          Class.field (statics and the canvas's fields) hashed by array length only:
- *                          what the original cannot reproduce here, such as pixels read back with getRGB
+ *                          what the original cannot reproduce here, such as pixels read back with getRGB.
+ *                          Class.field:DESC (e.au:[I) names one of several same-named fields
  *   oracle.width/height    the handset's screen
  *   oracle.names           e=Game,... runs the recompiled reference source instead of the original
  *                          class files (to tell decompiler artifacts from translation problems)
@@ -135,9 +136,23 @@ public final class EngineOracle {
         return sb.append(']').toString();
     }
 
+    /** A field type's JVM descriptor (I, [I, Ljava/lang/String;), for oracle.ignore's Class.field:DESC. */
+    static String descriptor(Class<?> c) {
+        if (c.isArray()) return c.getName().replace('.', '/');
+        if (c == int.class) return "I";
+        if (c == long.class) return "J";
+        if (c == boolean.class) return "Z";
+        if (c == byte.class) return "B";
+        if (c == short.class) return "S";
+        if (c == char.class) return "C";
+        if (c == float.class) return "F";
+        if (c == double.class) return "D";
+        return "L" + c.getName().replace('.', '/') + ";";
+    }
+
     static void put(Field f, Object owner) throws Exception {
         Object v = f.get(owner);
-        if (!IGNORE.isEmpty() && IGNORE.contains(prefix + f.getName())) {
+        if (!IGNORE.isEmpty() && (IGNORE.contains(prefix + f.getName()) || IGNORE.contains(prefix + f.getName() + ":" + descriptor(f.getType())))) {
             long x = v == null ? 0 : v.getClass().isArray() ? mix(SEED, Array.getLength(v)) : 0;
             hash = mix(hash, x);
             if (lines != null) lines.println(prefix + f.getName() + "=" + Long.toUnsignedString(x) + " (ignored)");
@@ -338,6 +353,8 @@ public final class EngineOracle {
                 }
             } catch (Throwable t) {
                 System.err.println("game thread ended: " + t);
+                StackTraceElement[] st = t.getStackTrace(); // where, in the original's names
+                for (int i = 0; i < Math.min(st.length, 12); i++) System.err.println("    at " + st[i]);
             }
             done[0] = true;
             toHost.release();

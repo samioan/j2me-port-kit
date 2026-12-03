@@ -41,6 +41,7 @@ def field_renames(port) -> dict:
         p = line.split()
         if len(p) == 3 and p[0] == "field":
             out[p[1].split(":")[0]] = p[2]
+            out[p[1]] = p[2]  # Class.field:DESC (oracle.ignore naming one of several same-named fields)
     return out
 
 
@@ -66,7 +67,7 @@ def reference_props(port, props: dict) -> dict:
             states.append(f"{cls}.{renamed}" if cls else renamed)
         out["oracle.state"] = "|".join(states)
     if out.get("oracle.ignore"):
-        out["oracle.ignore"] = ",".join(e.split(".", 1)[0] + "." + fields.get(e, e.split(".", 1)[1])
+        out["oracle.ignore"] = ",".join(e.split(".", 1)[0] + "." + fields.get(e, e.split(".", 1)[1].split(":")[0])
                                         for e in out["oracle.ignore"].split(","))
     return out
 

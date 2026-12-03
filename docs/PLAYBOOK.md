@@ -167,6 +167,8 @@ Describe the game in `port.json`'s `oracle` block (kit/oracle/EngineOracle.java 
 - `ignore`: `Class.field` entries (original names; statics and the canvas's fields) hashed by array
   length only, for state the no-draw oracle cannot have: a buffer filled by `Image.getRGB` from an
   offscreen image the game draws into (Assassin's Creed doubles its 240x320 picture by hand).
+  `Class.field:DESC` (`e.au:[I`) names one of several same-named fields (Zombie Infection: `au` is
+  an int, the int[] getRGB buffer and a boolean).
 - `walk_canvas_objects` (true): also the fields of the game objects the canvas's fields hold (and
   1-D arrays of them). Without it a game whose state lives in its MIDlet or another object reached
   from the canvas (Tomb Raider: the MIDlet holds everything, the statics are a Random) compares
