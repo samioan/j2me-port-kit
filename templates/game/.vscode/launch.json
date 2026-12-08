@@ -5,7 +5,7 @@
       "name": "@@TITLE@@",
       "type": "cppvsdbg",
       "request": "launch",
-      "program": "${workspaceFolder}/@@ID@@/port/build/Debug/@@EXE@@.exe",
+      "program": "${workspaceFolder}/@@ID@@/port/build/Debug/bin/@@EXE@@.exe",
       "args": ["--width", "@@WIDE_W@@"],
       "cwd": "${workspaceFolder}",
       "preLaunchTask": "Build Debug"

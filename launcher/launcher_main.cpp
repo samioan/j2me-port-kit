@@ -547,8 +547,8 @@ bool AutoInstallJar(Impl& impl) {
 // Play
 // ---------------------------------------------------------------------
 
-// `bin/` is the shipped layout; the bare name is where a developer's own
-// build puts it, right beside the launcher in <id>/port/build/<config>/.
+// `bin/` is the shipped layout and the build folder's; the bare name is
+// where older builds put the game, right beside the launcher.
 std::string FindGameExecutable(const std::string& installRoot) {
     const fs::path candidates[] = {
         fs::u8path(installRoot) / "bin" / GAME_GAME_EXE_W,

@@ -74,7 +74,9 @@ function(add_j2me_port)
   endif()
   target_link_libraries(j2me_engine PUBLIC gdi32)
   add_executable(j2me_game WIN32 ${KIT}/host/host_win32.cpp ${KIT}/host/win32_d3d11.cpp ${KIT}/host/host_core.cpp ${KIT}/runtime/host_midi.cpp ${P_HOST_SOURCES})
-  set_target_properties(j2me_game PROPERTIES OUTPUT_NAME "${EXE}")
+  # In bin/, as in the package: exe and launcher names that differ only in case (nova, NOVA) are one
+  # file on Windows, and in one folder the second link overwrites the first.
+  set_target_properties(j2me_game PROPERTIES OUTPUT_NAME "${EXE}" RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
   target_compile_definitions(j2me_game PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
   target_link_libraries(j2me_game PRIVATE j2me_engine user32 gdi32 shell32 winmm comdlg32 ole32 d3d11 dxgi)
   add_executable(j2me_check ${KIT}/host/engine_check.cpp)

@@ -19,6 +19,10 @@ foreach ($file in $files) {
 foreach ($name in $expected) {
     if (!(Test-Path -LiteralPath (Join-Path $dist $name))) { throw "Missing package file: $name" }
 }
+# Two names for one program: the launcher and the game overwrote each other in the build folder.
+if ((Get-FileHash -LiteralPath (Join-Path $dist $launcher)).Hash -eq (Get-FileHash -LiteralPath (Join-Path $dist "bin\$exe.exe")).Hash) {
+    throw "$launcher and bin\$exe.exe are the same file"
+}
 # The launcher embeds its artwork (banner ~90 KB, icon ~50 KB); a launcher without them is a broken build.
 if ((Get-Item (Join-Path $dist $launcher)).Length -lt 120KB) { throw "$launcher is missing its embedded artwork" }
 # The game engine must start and keep ticking without any game data present.
