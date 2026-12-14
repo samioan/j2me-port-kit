@@ -56,6 +56,8 @@ std::string g_data = j2mehost::kCheckDataDir;
 std::map<std::string, std::vector<std::uint8_t>> g_saves;
 std::string g_saveIn, g_saveOut;
 bool g_audio = false;
+std::ofstream g_audioLog;   // --audio-log: what the game starts and stops, and where in the data
+int g_tick = 0;
 bool g_quiet = false;
 const char* const kSaveName = j2mehost::kSaveRecord;
 
@@ -81,7 +83,11 @@ bool hostStoreSave(const std::string& name, const std::vector<std::uint8_t>& dat
     return true;
 }
 // The oracle's Player stays "started" until stopped; mirror that so both sides take the same branches.
-void hostAudioStart(const std::vector<std::uint8_t>&, int, int, int) { g_audio = true; }
+void hostAudioStart(const std::vector<std::uint8_t>& data, int, int loops, int gain, std::int64_t startUs) {
+    g_audio = true;
+    if (g_audioLog.is_open())
+        g_audioLog << g_tick << " start bytes=" << data.size() << " us=" << startUs << " loops=" << loops << " gain=" << gain << '\n';
+}
 bool hostDeleteSave(const std::string& name) { return g_saves.erase(name) > 0; }
 std::vector<std::string> hostListSaves() {
     std::vector<std::string> out;
@@ -93,7 +99,13 @@ std::string hostAppProperty(const std::string& key) {
     return v ? v : "";
 }
 std::string hostSystemProperty(const std::string& key) { return key == "microedition.platform" ? j2mehost::kPlatform : ""; }
-void hostAudioStop() { g_audio = false; }
+void hostAudioGain(int gain) {
+    if (g_audioLog.is_open()) g_audioLog << g_tick << " gain=" << gain << '\n';
+}
+void hostAudioStop() {
+    if (g_audio && g_audioLog.is_open()) g_audioLog << g_tick << " stop\n";
+    g_audio = false;
+}
 bool hostAudioPlaying() { return g_audio; }
 // No host settings in the headless driver; the options menu shows empty pages.
 int hostSettingCount(int) { return 0; }
@@ -138,6 +150,7 @@ int main(int argc, char** argv) {
         else if (a == "--save-in") g_saveIn = next();
         else if (a == "--save-out") g_saveOut = next();
         else if (a == "--describe") describe = true;
+        else if (a == "--audio-log") g_audioLog.open(next(), std::ios::binary);
 #ifdef _WIN32
         else if (a == "--trace-throws") { g_traceBudget = std::atoi(next().c_str()); j2me::g_throwHook = traceThrow; }
 #endif
@@ -181,6 +194,7 @@ int main(int argc, char** argv) {
     std::ofstream traceOut;
     if (!trace.empty()) traceOut.open(trace, std::ios::binary);
     for (int t = 0; t < ticks && !gameapi::finished(); ++t) {
+        g_tick = t;
         if (t == callsTick) j2me::g_callTrace = std::fopen(callsPath.c_str(), "wb");
         auto range = events.equal_range(t);
         for (auto it = range.first; it != range.second; ++it) {

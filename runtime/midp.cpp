@@ -1211,9 +1211,13 @@ void Sound::init(jint, jlong) {
 }
 void Sound::play(jint loops) {
     if (data.empty()) return;
-    hostAudioStart(data, type == FORMAT_WAV ? AudioWave : AudioTone, loops <= 0 ? -1 : loops, gain);
+    hostAudioStart(data, type == FORMAT_WAV ? AudioWave : AudioTone, loops <= 0 ? -1 : loops, gain, 0);
     g_audioOwner = this;
     started = true;
+}
+void Sound::setGain(jint g) {
+    gain = g < 0 ? 0 : g > 255 ? 255 : g;
+    if (started && g_audioOwner == this) hostAudioGain(gain);
 }
 void Sound::stop() {
     if (started && g_audioOwner == this) hostAudioStop();
@@ -1227,15 +1231,38 @@ jint Sound::getState() {
 
 void Player::start() {
     if (state == CLOSED) throwJava("java.lang.IllegalStateException", "closed player");
-    const int gain = volume->muted ? 0 : volume->level * 255 / 100;
-    hostAudioStart(data, kind, loops, gain);
+    hostAudioStart(data, kind, loops, gain(), seekUs);
+    seekUs = 0;
     g_audioOwner = this;
     state = STARTED;
+}
+jint VolumeControl::setLevel(jint l) {
+    level = l < 0 ? 0 : l > 100 ? 100 : l;
+    if (player) player->gainChanged();
+    return level;
+}
+void VolumeControl::setMute(jboolean m) {
+    muted = m;
+    if (player) player->gainChanged();
+}
+void Player::gainChanged() {
+    if (state == STARTED && g_audioOwner == this) hostAudioGain(gain());
+}
+jlong Player::setMediaTime(jlong t) {
+    if (t < 0) t = 0;
+    const bool playing = getState() == STARTED;
+    seekUs = t;
+    if (playing) {
+        start();
+        seekUs = t;   // a start() right after this must not go back to the beginning
+    }
+    return t;
 }
 void Player::stop() {
     if (state == STARTED) {
         if (g_audioOwner == this) hostAudioStop();
         state = PREFETCHED;
+        seekUs = 0;
     }
 }
 void Player::close() {
@@ -1243,7 +1270,10 @@ void Player::close() {
     state = CLOSED;
 }
 jint Player::getState() {
-    if (state == STARTED && (g_audioOwner != this || !hostAudioPlaying())) state = PREFETCHED;
+    if (state == STARTED && (g_audioOwner != this || !hostAudioPlaying())) {
+        state = PREFETCHED;
+        seekUs = 0;
+    }
     return state;
 }
 Ref<Control> Player::getControl(const Ref<String>& name) {
