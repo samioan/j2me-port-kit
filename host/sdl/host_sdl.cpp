@@ -212,16 +212,21 @@ struct Music {
         if (songChannel == channel) { synth->stopSong(); songChannel = -1; }
         if (waveChannel == channel) { synth->stopWave(); waveChannel = -1; }
     }
+    void setGain(int gain, int channel) {
+        if (!synth) return;
+        if (songChannel == channel) synth->setSongGain(gain);
+        if (waveChannel == channel) synth->setWaveGain(gain);
+    }
     bool playing(int channel) const {
         return synth && ((songChannel == channel && synth->songPlaying()) || (waveChannel == channel && synth->wavePlaying()));
     }
-    void start(const std::vector<std::uint8_t>& data, int kind, int loops, int channel) {
+    void start(const std::vector<std::uint8_t>& data, int kind, int loops, int gain, int channel, double startMs) {
         if (!synth) return;
         stop(channel);
         if (data.size() >= 12 && std::memcmp(data.data(), "RIFF", 4) == 0 && std::memcmp(data.data() + 8, "WAVE", 4) == 0) {
             if (waveChannel >= 0) stop(waveChannel);
             std::string error;
-            if (!synth->playWave(data, loops, error)) { logLine("music: " + error); return; }
+            if (!synth->playWave(data, loops, error, gain)) { logLine("music: " + error); return; }
             waveChannel = channel;
             return;
         }
@@ -235,7 +240,7 @@ struct Music {
             if (!ok) { logLine("music: " + error); return; }
             it = songs.emplace(key, std::move(song)).first;
         }
-        synth->play(it->second, loops);
+        synth->play(it->second, loops, startMs, gain);
         songChannel = channel;
     }
 } g_music;
@@ -280,7 +285,10 @@ std::string hostSystemProperty(const std::string& key) {
     if (key == "microedition.locale") return "en";
     return "";
 }
-void hostAudioStart(const std::vector<std::uint8_t>& data, int kind, int loops, int, int channel) { g_music.start(data, kind, loops, channel); }
+void hostAudioStart(const std::vector<std::uint8_t>& data, int kind, int loops, int gain, int channel, std::int64_t startUs) {
+    g_music.start(data, kind, loops, gain, channel, static_cast<double>(startUs) / 1000.0);
+}
+void hostAudioGain(int gain, int channel) { g_music.setGain(gain, channel); }
 void hostAudioStop(int channel) { g_music.stop(channel); }
 bool hostAudioPlaying(int channel) { return g_music.playing(channel); }
 } // namespace j2me

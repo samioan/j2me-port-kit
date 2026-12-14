@@ -137,6 +137,15 @@ function(add_j2me_port)
       target_compile_options(hd3d_test PRIVATE /W4 /utf-8)
     endif()
     add_test(NAME hd3d_capture COMMAND hd3d_test)
+    # Starting a MIDI song part of the way in (Player.setMediaTime).
+    add_executable(midi_seek_test ${KIT}/tests/midi_seek_test.cpp ${KIT}/runtime/host_midi.cpp)
+    target_include_directories(midi_seek_test PRIVATE ${KIT}/runtime)
+    target_compile_definitions(midi_seek_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_link_libraries(midi_seek_test PRIVATE winmm)
+    if(MSVC)
+      target_compile_options(midi_seek_test PRIVATE /W4 /utf-8)
+    endif()
+    add_test(NAME midi_seek COMMAND midi_seek_test)
   endif()
 
   # Package layout: the launcher at the top, the game and its checker in bin/ (what

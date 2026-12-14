@@ -108,6 +108,9 @@ function(_j2me_sdl_port DIR ROOT ID EXE TITLE WIDE)
     add_executable(soft_synth_test ${KIT}/tests/soft_synth_test.cpp ${KIT}/host/soft_synth.cpp ${KIT}/runtime/host_midi.cpp)
     target_include_directories(soft_synth_test PRIVATE ${KIT}/host ${KIT}/runtime)
     add_test(NAME soft_synth COMMAND soft_synth_test)
+    add_executable(midi_seek_test ${KIT}/tests/midi_seek_test.cpp ${KIT}/runtime/host_midi.cpp)
+    target_include_directories(midi_seek_test PRIVATE ${KIT}/runtime)
+    add_test(NAME midi_seek COMMAND midi_seek_test)
   endif()
 
   # Package: the game, its checker, the readme. On macOS the .app (its SDL2 and FreeType dylibs come

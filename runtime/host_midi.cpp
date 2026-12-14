@@ -256,6 +256,24 @@ std::vector<std::uint8_t> writeMidiFile(const MidiSong& song) {
     return out;
 }
 
+// ---------------------------------------------------------------- seeking
+
+std::size_t seekMidi(const MidiSong& song, double startMs, std::vector<std::uint32_t>& setup) {
+    setup.clear();
+    std::uint32_t bend[16] = {};   // only the last bend of a channel matters, and songs hold hundreds
+    std::size_t i = 0;
+    for (; startMs > 0 && i < song.events.size() && song.events[i].ms < startMs - 1.0; ++i) {
+        const std::uint32_t msg = song.events[i].msg;
+        switch (msg & 0xf0) {
+            case 0xb0: case 0xc0: setup.push_back(msg); break;
+            case 0xe0: bend[msg & 0xf] = msg; break;
+            default: break;        // notes and pressure belong to sounds before startMs
+        }
+    }
+    for (std::uint32_t msg : bend) if (msg) setup.push_back(msg);
+    return i;
+}
+
 #ifdef _WIN32
 // ---------------------------------------------------------------- player thread
 
@@ -269,8 +287,11 @@ struct MidiPlayer::Impl {
     bool requestStop = false;
     std::shared_ptr<const MidiSong> requestSong;
     int requestLoops = 1;
+    double requestStartMs = 0;
     bool requestVolume = true;
     int volume = 80;
+    int gain = 255;          // the game's level for the song
+    bool requestPaused = false;
     std::atomic<bool> isPlaying{false};
     std::vector<std::string> log;
 
@@ -281,8 +302,10 @@ struct MidiPlayer::Impl {
     std::size_t next = 0;
     int loopsLeft = 0;
     Clock::time_point origin;
+    bool paused = false;
+    Clock::time_point pausedAt;
     int rawVolume[16] = {};
-    double scale = 1.0;      // user volume, applied to CC7
+    double scale = 1.0;      // user volume and the song's gain, applied to CC7
 
     void send(std::uint32_t msg) { if (out) midiOutShortMsg(out, msg); }
     std::uint32_t cc(int channel, int controller, int value) {
@@ -306,9 +329,9 @@ struct MidiPlayer::Impl {
             send(cc(c, 11, 127));
         }
     }
-    void updateScale(int userVolume) {
-        // Amplitude follows CC7 squared, so the user's amplitude percentage becomes its square root.
-        scale = std::sqrt(std::clamp(userVolume, 0, 100) / 100.0);
+    void updateScale() {
+        // Amplitude follows CC7 squared, so an amplitude fraction becomes its square root.
+        scale = std::sqrt(std::clamp(volume, 0, 100) / 100.0 * std::clamp(gain, 0, 255) / 255.0);
     }
     void dispatch(std::uint32_t msg) {
         if ((msg & 0xf0) == 0xb0 && ((msg >> 8) & 0x7f) == 7) {
@@ -343,19 +366,31 @@ struct MidiPlayer::Impl {
                 song = std::move(requestSong);
                 requestSong = nullptr;
                 loopsLeft = requestLoops;
-                next = 0;
-                origin = Clock::now();
-                updateScale(volume);
+                updateScale();
                 resetChannels();
+                std::vector<std::uint32_t> setup;
+                next = seekMidi(*song, requestStartMs, setup);
+                for (std::uint32_t msg : setup) dispatch(msg);
+                origin = Clock::now() - std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(requestStartMs));
+                pausedAt = Clock::now();   // a song started while paused waits at its start
                 requestVolume = false;
+            }
+            if (requestPaused != paused) {
+                paused = requestPaused;
+                if (paused) {
+                    pausedAt = Clock::now();
+                    if (song) silence();
+                } else {
+                    origin += Clock::now() - pausedAt;
+                }
             }
             if (requestVolume) {
                 requestVolume = false;
-                updateScale(volume);
+                updateScale();
                 if (song) for (int c = 0; c < 16; ++c) send(cc(c, 7, scaled(rawVolume[c])));
             }
             Clock::time_point due = Clock::time_point::max();
-            if (song) {
+            if (song && !paused) {
                 const double elapsed = std::chrono::duration<double, std::milli>(Clock::now() - origin).count();
                 while (next < song->events.size() && song->events[next].ms <= elapsed) dispatch(song->events[next++].msg);
                 if (next >= song->events.size() && elapsed >= song->lengthMs) {
@@ -398,12 +433,14 @@ MidiPlayer::~MidiPlayer() {
     if (impl_->thread.joinable()) impl_->thread.join();
 }
 
-void MidiPlayer::play(std::shared_ptr<const MidiSong> song, int loops) {
+void MidiPlayer::play(std::shared_ptr<const MidiSong> song, int loops, double startMs, int gain) {
     if (!song) { stop(); return; }
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
         impl_->requestSong = std::move(song);
         impl_->requestLoops = loops == 0 ? 1 : loops;
+        impl_->requestStartMs = std::max(startMs, 0.0);
+        impl_->gain = gain;
         impl_->requestStop = false;
         impl_->isPlaying = true;
     }
@@ -427,6 +464,23 @@ void MidiPlayer::setVolume(int volume) {
         std::lock_guard<std::mutex> lock(impl_->mutex);
         impl_->volume = volume;
         impl_->requestVolume = true;
+    }
+    impl_->wake.notify_all();
+}
+
+void MidiPlayer::setGain(int gain) {
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        impl_->gain = gain;
+        impl_->requestVolume = true;
+    }
+    impl_->wake.notify_all();
+}
+
+void MidiPlayer::setPaused(bool paused) {
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        impl_->requestPaused = paused;
     }
     impl_->wake.notify_all();
 }

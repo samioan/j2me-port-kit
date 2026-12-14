@@ -160,8 +160,9 @@ struct Music {
         if (wavePlaying && now() >= waveEnd) wavePlaying = false;
         return (waveChannel == channel && wavePlaying) || (midiChannel == channel && midi && midi->playing());
     }
-    void startWave(const std::vector<std::uint8_t>& data) {
-        // Find the format and data chunks; scale 8/16-bit PCM by the music volume.
+    void startWave(const std::vector<std::uint8_t>& data, int level) {
+        // Find the format and data chunks; scale 8/16-bit PCM by the music volume and the game's level
+        // (0..255; PlaySound cannot change it once it plays).
         std::size_t p = 12, fmt = 0, body = 0, bodySize = 0;
         while (p + 8 <= data.size()) {
             const std::uint32_t size = data[p + 4] | data[p + 5] << 8 | data[p + 6] << 16 | static_cast<std::uint32_t>(data[p + 7]) << 24;
@@ -173,7 +174,7 @@ struct Music {
         wave = data;
         const unsigned format = data[fmt] | data[fmt + 1] << 8, bits = data[fmt + 14] | data[fmt + 15] << 8;
         const std::uint32_t rate = data[fmt + 8] | data[fmt + 9] << 8 | data[fmt + 10] << 16 | static_cast<std::uint32_t>(data[fmt + 11]) << 24;
-        const double gain = g_settings.mute ? 0.0 : g_settings.volume / 100.0;
+        const double gain = g_settings.mute ? 0.0 : g_settings.volume / 100.0 * level / 255.0;
         if (format == 1 && bits == 16) {
             for (std::size_t i = body; i + 1 < body + bodySize; i += 2) {
                 int v = static_cast<std::int16_t>(wave[i] | wave[i + 1] << 8);
@@ -187,11 +188,11 @@ struct Music {
         waveEnd = now() + (rate ? static_cast<double>(bodySize) / rate : 0.0);
         wavePlaying = PlaySoundW(reinterpret_cast<LPCWSTR>(wave.data()), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT) != FALSE;
     }
-    void start(const std::vector<std::uint8_t>& data, int kind, int loops, int channel) {
+    void start(const std::vector<std::uint8_t>& data, int kind, int loops, int gain, int channel, double startMs) {
         stop(channel);
         if (data.size() >= 12 && std::memcmp(data.data(), "RIFF", 4) == 0 && std::memcmp(data.data() + 8, "WAVE", 4) == 0) {
             if (waveChannel >= 0) stop(waveChannel); // PlaySound plays one WAV
-            startWave(data);
+            startWave(data, gain);
             waveChannel = channel;
             return;
         }
@@ -212,11 +213,25 @@ struct Music {
             g_log.push_back(line);
             it = songs.emplace(key, std::move(song)).first;
         }
-        player().play(it->second, loops);
+        player().play(it->second, loops, startMs, gain);
         midiChannel = channel;
         flushLog();
     }
 } g_music;
+
+// Windows runs the window being moved or resized, a held title-bar button and the window menu in
+// loops of its own, inside DefWindowProc: the game stands still there, so the sequencer must too (a
+// game may play one sound out of a file of many and stop it by its own clock).
+int g_modalDepth = 0;
+bool g_resync = false;   // the main loop drops the time spent there
+void enterModal() {
+    if (++g_modalDepth == 1 && g_music.midi) g_music.midi->setPaused(true);
+}
+void leaveModal() {
+    if (g_modalDepth == 0 || --g_modalDepth > 0) return;
+    if (g_music.midi) g_music.midi->setPaused(false);
+    g_resync = true;
+}
 
 } // namespace
 
@@ -240,7 +255,9 @@ bool hostLoadSave(const std::string& name, std::vector<std::uint8_t>& out) { ret
 bool hostStoreSave(const std::string& name, const std::vector<std::uint8_t>& data) {
     return writeFile(g_saveDir + L"\\" + widen(name), data.data(), data.size());
 }
-void hostAudioStart(const std::vector<std::uint8_t>& data, int kind, int loops, int, int channel) { g_music.start(data, kind, loops, channel); }
+void hostAudioStart(const std::vector<std::uint8_t>& data, int kind, int loops, int gain, int channel, std::int64_t startUs) {
+    g_music.start(data, kind, loops, gain, channel, static_cast<double>(startUs) / 1000.0);
+}
 bool hostDeleteSave(const std::string& name) { return DeleteFileW((g_saveDir + L"\\" + widen(name)).c_str()) != 0; }
 // The record stores in the save folder: the files the runtime wrote (they start with "PRMS"), not
 // settings.ini or the data folder.
@@ -269,6 +286,7 @@ std::string hostSystemProperty(const std::string& key) {
     if (key == "microedition.locale") return "en";
     return "";
 }
+void hostAudioGain(int gain, int channel) { if (g_music.midi && g_music.midiChannel == channel) g_music.midi->setGain(gain); }
 void hostAudioStop(int channel) { g_music.stop(channel); }
 bool hostAudioPlaying(int channel) { return g_music.playing(channel); }
 }
@@ -597,6 +615,14 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             return 0;
         }
+        case WM_NCLBUTTONDOWN: {
+            enterModal();
+            const LRESULT r = DefWindowProcW(hwnd, msg, wp, lp);
+            leaveModal();
+            return r;
+        }
+        case WM_ENTERSIZEMOVE: case WM_ENTERMENULOOP: enterModal(); return 0;
+        case WM_EXITSIZEMOVE: case WM_EXITMENULOOP: leaveModal(); return 0;
         case WM_SYSKEYDOWN:
             if (wp == VK_RETURN && (lp & (1 << 29))) { setFullscreen(!g_settings.fullscreen); return 0; }
             if (wp == VK_F10) { hostKey(VK_F10); return 0; }
@@ -782,9 +808,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         j2me::hd3d::setEnabled(d3d::ready() && g_settings.resolution3d != 1);
         g_hd3dOffered = d3d::ready() && j2me::hd3d::used();
         const double t = now();
+        if (g_resync) { g_resync = false; last = t; }
         double dt = t - last;
         last = t;
-        if (dt > 0.25) dt = 0.25; // window drags, breakpoints
+        if (dt > 0.25) dt = 0.25; // breakpoints, a slow disk
         if (g_active) accumulator += dt;
         int ran = 0;
         while (accumulator >= kTick && ran < 3) {

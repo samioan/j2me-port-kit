@@ -156,10 +156,11 @@ int g_soundSerial = 0;
 bool g_soundPlaying = false;
 int g_soundChannel = 0;      // the runtime channel (midp.h AudioChannel) that started the sound
 double g_soundCheck = 0;
+int g_soundGain = 255;       // the game's level for the sound, 0..255
 
-float volumeGain() { return g_settings.mute ? 0.0f : g_settings.volume / 100.0f; }
+float volumeGain() { return g_settings.mute ? 0.0f : g_settings.volume / 100.0f * static_cast<float>(g_soundGain) / 255.0f; }
 
-void soundStart(const std::vector<std::uint8_t>& data, int kind, int loops) {
+void soundStart(const std::vector<std::uint8_t>& data, int kind, int loops, double startMs) {
     std::vector<std::uint8_t> file;
     std::string ext = ".mid";
     if (data.size() >= 12 && std::memcmp(data.data(), "RIFF", 4) == 0 && std::memcmp(data.data() + 8, "WAVE", 4) == 0) {
@@ -170,6 +171,18 @@ void soundStart(const std::vector<std::uint8_t>& data, int kind, int loops) {
         std::string error;
         if (!parseNokiaTone(data, song, error)) { logLine("music: " + error); return; }
         file = writeMidiFile(song);
+    } else if (startMs > 0) {
+        // MediaPlayer seeks MIDI only roughly, so it gets the rest of the song as a file of its own,
+        // beginning with the channel state there (a looping one repeats that part, not all of it)
+        MidiSong song, rest;
+        std::string error;
+        if (!parseMidi(data, song, error)) { logLine("music: " + error); return; }
+        std::vector<std::uint32_t> setup;
+        const std::size_t first = seekMidi(song, startMs, setup);
+        for (std::uint32_t msg : setup) rest.events.push_back({0, msg});
+        for (std::size_t i = first; i < song.events.size(); ++i) rest.events.push_back({std::max(song.events[i].ms - startMs, 0.0), song.events[i].msg});
+        rest.lengthMs = std::max(song.lengthMs - startMs, 0.0);
+        file = writeMidiFile(rest);
     } else {
         file = data;  // a Standard MIDI File already
     }
@@ -226,9 +239,15 @@ std::string hostSystemProperty(const std::string& key) {
     return "";
 }
 // One MediaPlayer: every channel shares it, so a mixed port's effect still replaces its music here.
-void hostAudioStart(const std::vector<std::uint8_t>& data, int kind, int loops, int, int channel) {
-    soundStart(data, kind, loops);
+void hostAudioStart(const std::vector<std::uint8_t>& data, int kind, int loops, int gain, int channel, std::int64_t startUs) {
+    g_soundGain = std::clamp(gain, 0, 255);
+    soundStart(data, kind, loops, static_cast<double>(startUs) / 1000.0);
     g_soundChannel = channel;
+}
+void hostAudioGain(int gain, int channel) {
+    if (channel != g_soundChannel) return;
+    g_soundGain = std::clamp(gain, 0, 255);
+    callVoid("setSoundVolume", "(F)V", volumeGain());
 }
 void hostAudioStop(int channel) {
     if (channel != g_soundChannel) return;

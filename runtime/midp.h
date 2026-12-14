@@ -445,7 +445,7 @@ struct Sound : Object {
     void resume() {}
     void release() { stop(); }
     jint getState();
-    void setGain(jint g) { gain = g < 0 ? 0 : g > 255 ? 255 : g; }
+    void setGain(jint g);
     jint getGain() { return gain; }
     static jint getConcurrentSoundCount(jint) { return 1; } // per channel
     static Arr<jint> getSupportedFormats() { return Arr<jint>::of({FORMAT_TONE, FORMAT_WAV}); }
@@ -453,12 +453,14 @@ struct Sound : Object {
 
 // javax.microedition.media
 struct Control : Object {};
+struct Player;
 struct VolumeControl : Control {
+    Player* player = nullptr;   // whose sound it sets; null once that is gone
     jint level = 100;
     bool muted = false;
-    jint setLevel(jint l) { level = l < 0 ? 0 : l > 100 ? 100 : l; return level; }
+    jint setLevel(jint l);
     jint getLevel() { return level; }
-    void setMute(jboolean m) { muted = m; }
+    void setMute(jboolean m);
     jboolean isMuted() { return muted; }
 };
 struct Player : Object {
@@ -468,7 +470,12 @@ struct Player : Object {
     int channel = ChannelMusic;
     jint state = UNREALIZED;
     jint loops = 1;
+    jlong seekUs = 0;   // where the next start() begins (setMediaTime); 0 again once it has started
     Ref<VolumeControl> volume = jnew<VolumeControl>();
+    Player() { volume->player = this; }
+    ~Player() { volume->player = nullptr; }
+    int gain() const { return volume->muted ? 0 : volume->level * 255 / 100; }
+    void gainChanged();
     void realize() { if (state < REALIZED) state = REALIZED; }
     void prefetch() { if (state < PREFETCHED) state = PREFETCHED; }
     void setLoopCount(jint n) { loops = n; }
@@ -477,7 +484,9 @@ struct Player : Object {
     void deallocate() { if (state == STARTED) stop(); if (state == PREFETCHED) state = REALIZED; }
     void close();
     jint getState();
-    jlong setMediaTime(jlong t) { return t; }
+    // Some games keep every sound in one MIDI file and seek to the one they want. MIDI only: a WAV
+    // always starts at its beginning. getMediaTime is not tracked (the oracle's Player agrees).
+    jlong setMediaTime(jlong t);
     jlong getMediaTime() { return 0; }
     jlong getDuration() { return -1; }
     Ref<Control> getControl(const Ref<String>& name);
@@ -652,7 +661,10 @@ bool hostDeleteSave(const std::string& name);
 std::vector<std::string> hostListSaves();  // the record store names that exist
 // channel: ChannelMusic, or ChannelEffects (only with g_audioMixed). Starting a sound on a channel
 // stops what that channel was playing; the other channel plays on.
-void hostAudioStart(const std::vector<std::uint8_t>& data, int kind, int loops, int gain, int channel);
+// startUs: where in the data the first play begins (microseconds, MIDI only); repeats play all of it.
+// gain: the game's own volume for this sound, 0..255 (amplitude); hostAudioGain changes it while it plays.
+void hostAudioStart(const std::vector<std::uint8_t>& data, int kind, int loops, int gain, int channel, std::int64_t startUs);
+void hostAudioGain(int gain, int channel);
 void hostAudioStop(int channel);
 bool hostAudioPlaying(int channel);
 void hostQuit();

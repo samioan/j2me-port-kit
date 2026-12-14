@@ -1437,9 +1437,13 @@ void Sound::play(jint loops) {
     if (data.empty()) return;
     const int kind = type == FORMAT_WAV ? AudioWave : AudioTone;
     channel = audioChannel(kind);
-    hostAudioStart(data, kind, loops <= 0 ? -1 : loops, gain, channel);
+    hostAudioStart(data, kind, loops <= 0 ? -1 : loops, gain, channel, 0);
     g_audioOwner[channel] = this;
     started = true;
+}
+void Sound::setGain(jint g) {
+    gain = g < 0 ? 0 : g > 255 ? 255 : g;
+    if (started && g_audioOwner[channel] == this) hostAudioGain(gain, channel);
 }
 void Sound::stop() {
     if (started && g_audioOwner[channel] == this) hostAudioStop(channel);
@@ -1453,16 +1457,39 @@ jint Sound::getState() {
 
 void Player::start() {
     if (state == CLOSED) throwJava("java.lang.IllegalStateException", "closed player");
-    const int gain = volume->muted ? 0 : volume->level * 255 / 100;
     channel = audioChannel(kind);
-    hostAudioStart(data, kind, loops, gain, channel);
+    hostAudioStart(data, kind, loops, gain(), channel, seekUs);
+    seekUs = 0;
     g_audioOwner[channel] = this;
     state = STARTED;
+}
+jint VolumeControl::setLevel(jint l) {
+    level = l < 0 ? 0 : l > 100 ? 100 : l;
+    if (player) player->gainChanged();
+    return level;
+}
+void VolumeControl::setMute(jboolean m) {
+    muted = m;
+    if (player) player->gainChanged();
+}
+void Player::gainChanged() {
+    if (state == STARTED && g_audioOwner[channel] == this) hostAudioGain(gain(), channel);
+}
+jlong Player::setMediaTime(jlong t) {
+    if (t < 0) t = 0;
+    const bool playing = getState() == STARTED;
+    seekUs = t;
+    if (playing) {
+        start();
+        seekUs = t;   // a start() right after this must not go back to the beginning
+    }
+    return t;
 }
 void Player::stop() {
     if (state == STARTED) {
         if (g_audioOwner[channel] == this) hostAudioStop(channel);
         state = PREFETCHED;
+        seekUs = 0;
     }
 }
 void Player::close() {
@@ -1470,7 +1497,10 @@ void Player::close() {
     state = CLOSED;
 }
 jint Player::getState() {
-    if (state == STARTED && (g_audioOwner[channel] != this || !hostAudioPlaying(channel))) state = PREFETCHED;
+    if (state == STARTED && (g_audioOwner[channel] != this || !hostAudioPlaying(channel))) {
+        state = PREFETCHED;
+        seekUs = 0;
+    }
     return state;
 }
 Ref<Control> Player::getControl(const Ref<String>& name) {

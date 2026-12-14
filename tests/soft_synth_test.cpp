@@ -60,6 +60,21 @@ int main() {
         CHECK(run(s, 0.1) < 0.001f);  // and its notes have faded
     }
     {
+        // started part of the way in: only the rest plays, at the game's level
+        SoftSynth s(44100);
+        s.play(song(), 1, 500);
+        const float full = run(s, 0.3);
+        CHECK(full > 0.05f);
+        run(s, 0.4);
+        CHECK(!s.playing());
+        SoftSynth q(44100);
+        q.play(song(), 1, 500, 64);
+        const float quiet = run(q, 0.3);
+        CHECK(quiet > 0.005f && quiet < full * 0.5f);
+        q.setSongGain(0);
+        CHECK(run(q, 0.1) == 0.0f);
+    }
+    {
         SoftSynth s(44100);
         s.play(song(), -1);
         run(s, 3.5);

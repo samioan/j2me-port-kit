@@ -57,6 +57,8 @@ std::string g_data = j2mehost::kCheckDataDir;
 std::map<std::string, std::vector<std::uint8_t>> g_saves;
 std::string g_saveIn, g_saveOut;
 bool g_audio[2] = {}; // per channel (midp.h AudioChannel): started and not stopped
+std::ofstream g_audioLog;   // --audio-log: what the game starts and stops, and where in the data
+int g_tick = 0;
 bool g_quiet = false;
 // --sample-settings: stand-in pages and rows, so a port's options screen (PortMenu) can be checked in
 // screenshots; the real pages come from the host (host_core.cpp).
@@ -99,7 +101,11 @@ bool hostStoreSave(const std::string& name, const std::vector<std::uint8_t>& dat
     return true;
 }
 // The oracle's Player stays "started" until stopped; mirror that so both sides take the same branches.
-void hostAudioStart(const std::vector<std::uint8_t>&, int, int, int, int channel) { g_audio[channel & 1] = true; }
+void hostAudioStart(const std::vector<std::uint8_t>& data, int, int loops, int gain, int channel, std::int64_t startUs) {
+    g_audio[channel & 1] = true;
+    if (g_audioLog.is_open())
+        g_audioLog << g_tick << " start channel=" << channel << " bytes=" << data.size() << " us=" << startUs << " loops=" << loops << " gain=" << gain << '\n';
+}
 bool hostDeleteSave(const std::string& name) { return g_saves.erase(name) > 0; }
 std::vector<std::string> hostListSaves() {
     std::vector<std::string> out;
@@ -116,7 +122,13 @@ std::string hostSystemProperty(const std::string& key) {
     if (key == "microedition.locale") return "en";
     return "";
 }
-void hostAudioStop(int channel) { g_audio[channel & 1] = false; }
+void hostAudioGain(int gain, int channel) {
+    if (g_audioLog.is_open()) g_audioLog << g_tick << " gain=" << gain << " channel=" << channel << '\n';
+}
+void hostAudioStop(int channel) {
+    if (g_audio[channel & 1] && g_audioLog.is_open()) g_audioLog << g_tick << " stop channel=" << channel << '\n';
+    g_audio[channel & 1] = false;
+}
 bool hostAudioPlaying(int channel) { return g_audio[channel & 1]; }
 // No host settings in the headless driver: the options menu shows empty pages, or stand-ins (--sample-settings).
 #ifndef _WIN32
@@ -170,6 +182,7 @@ int main(int argc, char** argv) {
         else if (a == "--save-in") g_saveIn = next();
         else if (a == "--save-out") g_saveOut = next();
         else if (a == "--describe") describe = true;
+        else if (a == "--audio-log") g_audioLog.open(next(), std::ios::binary);
 #ifdef _WIN32
         else if (a == "--trace-throws") { g_traceBudget = std::atoi(next().c_str()); j2me::g_throwHook = traceThrow; }
 #endif
@@ -233,6 +246,7 @@ int main(int argc, char** argv) {
     std::ofstream traceOut;
     if (!trace.empty()) traceOut.open(trace, std::ios::binary);
     for (int t = 0; t < ticks && !gameapi::finished(); ++t) {
+        g_tick = t;
         if (t == callsTick) j2me::g_callTrace = std::fopen(callsPath.c_str(), "wb");
         auto range = events.equal_range(t);
         for (auto it = range.first; it != range.second; ++it) {

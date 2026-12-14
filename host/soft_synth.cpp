@@ -109,6 +109,7 @@ struct SoftSynth::Impl {
     mutable std::mutex mutex;
     int rate;
     float volume = 0.8f;
+    float songGain = 1, waveGain = 1;   // the game's levels
     // song
     std::shared_ptr<const MidiSong> song;
     std::size_t next = 0;
@@ -336,8 +337,8 @@ struct SoftSynth::Impl {
                 else { wave.clear(); break; }
             }
             const float f = static_cast<float>(wavePos - p);
-            out[2 * i] += wave[2 * p] + (wave[2 * p + 2] - wave[2 * p]) * f;
-            out[2 * i + 1] += wave[2 * p + 1] + (wave[2 * p + 3] - wave[2 * p + 1]) * f;
+            out[2 * i] += (wave[2 * p] + (wave[2 * p + 2] - wave[2 * p]) * f) * waveGain;
+            out[2 * i + 1] += (wave[2 * p + 1] + (wave[2 * p + 3] - wave[2 * p + 1]) * f) * waveGain;
             wavePos += waveStep;
         }
     }
@@ -351,16 +352,22 @@ struct SoftSynth::Impl {
 SoftSynth::SoftSynth(int sampleRate) : impl_(std::make_unique<Impl>(sampleRate > 0 ? sampleRate : 44100)) {}
 SoftSynth::~SoftSynth() = default;
 
-void SoftSynth::play(std::shared_ptr<const MidiSong> song, int loops) {
+void SoftSynth::play(std::shared_ptr<const MidiSong> song, int loops, double startMs, int gain) {
     std::lock_guard<std::mutex> lock(impl_->mutex);
     impl_->resetChannels();
     impl_->song = std::move(song);
     impl_->next = 0;
-    impl_->ms = 0;
+    impl_->ms = std::max(startMs, 0.0);
+    impl_->songGain = std::clamp(gain, 0, 255) / 255.0f;
+    if (impl_->song && startMs > 0) {
+        std::vector<std::uint32_t> setup;
+        impl_->next = seekMidi(*impl_->song, startMs, setup);
+        for (std::uint32_t msg : setup) impl_->message(msg);
+    }
     impl_->loopsLeft = loops == 0 ? 1 : loops;
 }
 
-bool SoftSynth::playWave(const std::vector<std::uint8_t>& data, int loops, std::string& error) {
+bool SoftSynth::playWave(const std::vector<std::uint8_t>& data, int loops, std::string& error, int gain) {
     auto u16 = [&](std::size_t p) { return static_cast<unsigned>(data[p] | data[p + 1] << 8); };
     auto u32 = [&](std::size_t p) { return static_cast<std::uint32_t>(u16(p) | static_cast<std::uint32_t>(u16(p + 2)) << 16); };
     if (data.size() < 12 || std::memcmp(data.data(), "RIFF", 4) != 0 || std::memcmp(data.data() + 8, "WAVE", 4) != 0) {
@@ -399,9 +406,20 @@ bool SoftSynth::playWave(const std::vector<std::uint8_t>& data, int loops, std::
     std::lock_guard<std::mutex> lock(impl_->mutex);
     impl_->wave.swap(pcm);
     impl_->wavePos = 0;
+    impl_->waveGain = std::clamp(gain, 0, 255) / 255.0f;
     impl_->waveStep = static_cast<double>(rate) / impl_->rate;
     impl_->waveLoops = loops == 0 ? 1 : loops;
     return true;
+}
+
+void SoftSynth::setSongGain(int gain) {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    impl_->songGain = std::clamp(gain, 0, 255) / 255.0f;
+}
+
+void SoftSynth::setWaveGain(int gain) {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    impl_->waveGain = std::clamp(gain, 0, 255) / 255.0f;
 }
 
 void SoftSynth::stop() {
@@ -446,6 +464,7 @@ void SoftSynth::render(float* stereo, int frames) {
     std::fill(stereo, stereo + 2 * frames, 0.0f);
     std::lock_guard<std::mutex> lock(impl_->mutex);
     if (impl_->song || impl_->anyVoice()) impl_->renderSong(stereo, frames);
+    if (impl_->songGain != 1) for (int i = 0; i < 2 * frames; ++i) stereo[i] *= impl_->songGain;
     if (!impl_->wave.empty()) impl_->renderWave(stereo, frames);
     const float master = impl_->volume * impl_->volume * 0.6f;
     for (int i = 0; i < 2 * frames; ++i) {

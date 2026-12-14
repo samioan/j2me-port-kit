@@ -28,10 +28,13 @@ public:
     SoftSynth(const SoftSynth&) = delete;
     SoftSynth& operator=(const SoftSynth&) = delete;
 
-    // loops: -1 forever, otherwise the number of plays.
-    void play(std::shared_ptr<const MidiSong> song, int loops);
+    // loops: -1 forever, otherwise the number of plays. startMs: where the first play begins (repeats
+    // play the whole song). gain: the game's level for the sound, 0..255 (amplitude).
+    void play(std::shared_ptr<const MidiSong> song, int loops, double startMs = 0, int gain = 255);
     // A RIFF WAVE file (PCM 8 or 16 bit, mono or stereo, any rate). False if it cannot be read.
-    bool playWave(const std::vector<std::uint8_t>& wav, int loops, std::string& error);
+    bool playWave(const std::vector<std::uint8_t>& wav, int loops, std::string& error, int gain = 255);
+    void setSongGain(int gain);
+    void setWaveGain(int gain);
     void stop();               // both
     void stopSong();
     void stopWave();
